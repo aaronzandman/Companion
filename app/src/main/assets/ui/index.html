@@ -240,7 +240,7 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
       <div class="warn" id="mpgMiss" hidden style="margin:10px 0 0"></div>
       <select id="mpgDay" hidden></select>
       <div id="mpgList"></div>
-      <button class="btn" id="mpgBtn">Log trips in MPG</button>
+      <button class="btn" id="mpgBtn">Log trips in MPG (web)</button>
       <button class="btn sec" id="mpgBridgeBtn">Fill the native MPG app (Bridge)</button>
       <div class="hint" style="margin-top:4px">Use the Bridge when the MPG website is down: it fills the installed MPG app instead. Needs the MPG Bridge app.</div>
       <button class="btn sec" id="mpgAgain" hidden>Log this day again</button>
@@ -1035,7 +1035,7 @@ function renderMpg(){
   $("mpgList").innerHTML = trips.length ? trips.map((t,i)=>`<div class="trip${done[t.key]?" done":""}"><span class="n">${i+1}</span><div><b>${esc(t.from)} → ${esc(t.to)}</b>${t.part?` <span class="hint">(${esc(t.part)})</span>`:""}<div class="hint">${tm(t.start)}–${tm(t.end)} · Personal: ${t.personal?"Yes":"No"}${done[t.key]?" · ✓ logged":""}</div></div><div class="r">${t.mi!=null?t.mi+" mi":"—"}${t.gps?" ≈":""}<div class="hint">${t.startOdo!=null?(t.adapter?"":"≈")+t.startOdo+" → "+t.endOdo:"start from MPG"}</div></div></div>`).join("")
     : `<div class="empty">No drives recorded that day.</div>`;
   const left=trips.filter(t=>!done[t.key]).length;
-  $("mpgBtn").disabled=!left||live; $("mpgBtn").textContent=left?`Log ${left} trip${left>1?"s":""} in MPG`:"All trips logged";
+  $("mpgBtn").disabled=!left||live; $("mpgBtn").textContent=left?`Log ${left} trip${left>1?"s":""} in MPG (web)`:"All trips logged";
   // Warn if any earlier day still has mileage that was never logged in MPG.
   const miss=missingMpgDays(k), mw=$("mpgMiss");
   if(miss.length){
