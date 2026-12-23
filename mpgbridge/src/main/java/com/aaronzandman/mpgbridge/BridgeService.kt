@@ -153,7 +153,7 @@ class BridgeService : AccessibilityService() {
             log("Note: Companion expected ~${est.toInt()} at start; MPG shows $start.")
 
         // Date: if MPG shows the wrong day and we know the day, drive its date picker; otherwise finalize.
-        val date = Trips.date(this)
+        val date = Trips.dateOf(this, t)
         val want = dateStr(date)
         val shown = findEditableByLabel(root, Sel.dateLabel)?.text?.toString()?.trim() ?: ""
         if (date.has("m") && want.isNotEmpty() && shown.isNotEmpty() && shown != want) {
@@ -171,7 +171,7 @@ class BridgeService : AccessibilityService() {
 
     /** Save (or wait for the user to Save). Won't auto-save while the date is still wrong. */
     private fun finalize(root: AccessibilityNodeInfo, t: JSONObject) {
-        val date = Trips.date(this)
+        val date = Trips.dateOf(this, t)
         val want = dateStr(date)
         val shown = findEditableByLabel(root, Sel.dateLabel)?.text?.toString()?.trim() ?: ""
         val dateOk = want.isEmpty() || shown.isEmpty() || shown == want

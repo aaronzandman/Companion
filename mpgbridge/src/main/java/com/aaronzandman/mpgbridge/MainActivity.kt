@@ -82,6 +82,13 @@ class MainActivity : Activity() {
         tripsWrap.addView(btn("Clear all \u2018logged\u2019 marks") { Trips.clearDone(this); renderTrips(); toast("All marked not-logged.") })
         col.addView(card("Preview & edit", tripsWrap))
 
+        val impBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        impBox.addView(body("Import a batch of trips from a CSV log \u2014 each row is one trip. Replaces the current list."))
+        impBox.addView(btn("Import CSV file") { pickCsvFile() })
+        impBox.addView(btn("Paste CSV") { pasteCsv() })
+        impBox.addView(btn("Show the CSV format") { showCsvFormat() })
+        col.addView(card("Import a log (CSV)", impBox))
+
         targetLine = body(""); a11yLine = body("")
         val setup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         setup.addView(a11yLine)
@@ -124,6 +131,57 @@ class MainActivity : Activity() {
         inspectBtn.text = if (BridgeService.inspectArmed) "Disarm inspect" else "Arm inspect"
         status.text = BridgeService.statusText()
     }
+
+    // ---- CSV import ----
+    private val reqCsv = 7001
+    private fun pickCsvFile() {
+        val it = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+        try { startActivityForResult(it, reqCsv) } catch (e: Exception) { toast("No file picker available \u2014 use Paste CSV.") }
+    }
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqCsv && resultCode == Activity.RESULT_OK) {
+            val uri: Uri = data?.data ?: return
+            val text = try { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } } catch (e: Exception) { null }
+            if (text == null) { toast("Couldn't read that file."); return }
+            doImport(text)
+        }
+    }
+    private fun pasteCsv() {
+        val input = EditText(this).apply { hint = "Paste CSV here, including the header row"; minLines = 6; gravity = Gravity.TOP }
+        AlertDialog.Builder(this).setTitle("Paste CSV").setView(wrap(input))
+            .setPositiveButton("Import") { _, _ -> doImport(input.text.toString()) }
+            .setNegativeButton("Cancel", null).show()
+    }
+    private fun doImport(text: String) {
+        try {
+            val payload = CsvImport.parse(text)
+            Trips.save(this, payload.toString())
+            refresh()
+            toast("Imported ${Trips.count(this)} trip(s). Review below, then Run.")
+        } catch (e: CsvImport.CsvError) {
+            AlertDialog.Builder(this).setTitle("Import failed").setMessage(e.message).setPositiveButton("OK", null).show()
+        } catch (e: Exception) {
+            AlertDialog.Builder(this).setTitle("Import failed").setMessage("Couldn't parse that CSV. Check the header row and try again.").setPositiveButton("OK", null).show()
+        }
+    }
+    private fun showCsvFormat() {
+        val fmt = "Header row required; column order doesn't matter; extra columns are ignored.\n\n" +
+            "\u2022 date \u2014 MM/DD/YYYY (or YYYY-MM-DD)\n" +
+            "\u2022 purpose \u2014 text; put \u201Cstore #SO\u201D here\n" +
+            "\u2022 end \u2014 ending odometer (number)\n" +
+            "\u2022 personal \u2014 yes/no (blank = business)\n" +
+            "\u2022 start \u2014 optional (the Bridge reads MPG\u2019s live Start and leaves it alone)\n\n" +
+            "Rows must be in the order you drove them.\n\nExample:\n" +
+            "date,purpose,end,personal\n" +
+            "12/16/2026,1596 #801652797,4237,no\n" +
+            "12/16/2026,2025 #801652149,4266,no\n" +
+            "12/16/2026,End of day,4270,yes"
+        val tv = TextView(this).apply { text = fmt; typeface = Typeface.MONOSPACE; textSize = 12f; setTextColor(Color.parseColor("#222222")) }
+        AlertDialog.Builder(this).setTitle("CSV format").setView(wrap(tv)).setPositiveButton("OK", null).show()
+    }
+    private fun wrap(v: View): View = ScrollView(this).apply { setPadding(dp(18), dp(8), dp(18), 0); addView(v) }
 
     // ---- preview list ----
     private fun renderTrips() {

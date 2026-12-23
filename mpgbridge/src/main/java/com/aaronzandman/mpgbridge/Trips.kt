@@ -29,6 +29,8 @@ object Trips {
         try { JSONObject(prefs(c).getString(KEY_PAYLOAD, "") ?: "") } catch (_: Exception) { null }
 
     fun date(c: Context): JSONObject = payload(c)?.optJSONObject("date") ?: JSONObject()
+    /** A trip's own date (CSV rows can each have one), else the payload's day. */
+    fun dateOf(c: Context, t: JSONObject): JSONObject = t.optJSONObject("date") ?: date(c)
     fun list(c: Context): JSONArray = payload(c)?.optJSONArray("trips") ?: JSONArray()
 
     fun count(c: Context): Int = list(c).length()
