@@ -25,8 +25,8 @@ import java.util.Locale
  * then wait for you to tap Save (unless auto-save is on). When MPG returns to the Dashboard the next trip opens.
  * If Start == End (a zero-mile trip) it is cancelled and skipped, never logged.
  *
- * The on-screen labels below come from the MPG screenshots; the exact ids are confirmed with Inspect mode and
- * can be overridden at runtime (prefs "sel") so selectors can be fixed without a rebuild.
+ * Selectors below are matched by on-screen text, tuned to the Publix MPG app (a Jetpack Compose app with
+ * no resource ids): field labels are child TextViews, the date is a Material date picker.
  */
 class BridgeService : AccessibilityService() {
 
@@ -70,7 +70,7 @@ class BridgeService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!running && !inspectArmed) return
+        if (!running) return
         // Debounce the flood of content-changed events; act on the settled screen.
         val token = ++actToken
         main.postDelayed({ if (token == actToken) act() }, 350)
@@ -79,7 +79,6 @@ class BridgeService : AccessibilityService() {
     private fun act() {
         val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return
         val pkg = root.packageName?.toString() ?: ""
-        if (inspectArmed && pkg != packageName) captureInspect(root, pkg)
         if (!running) return
         if (pkg == packageName) return                 // ignore our own UI
         val target = Trips.targetPkg(this)
@@ -246,46 +245,6 @@ class BridgeService : AccessibilityService() {
     }
     private fun tripAt(i: Int): JSONObject? = Trips.list(this).let { if (i in 0 until it.length()) it.getJSONObject(i) else null }
 
-    // ---- Inspect: snapshot the current screen's node tree to a file for tuning ----
-    private var lastInspectSig = ""
-    private fun captureInspect(root: AccessibilityNodeInfo, pkg: String) {
-        val sb = StringBuilder()
-        dump(root, 0, sb)
-        val body = sb.toString()
-        val sig = pkg + "|" + body.length
-        if (sig == lastInspectSig) return
-        lastInspectSig = sig
-        val header = "\n==== ${df.format(System.currentTimeMillis())}  pkg=$pkg ====\n"
-        try {
-            val dir = File(filesDir, "inspect").apply { mkdirs() }
-            File(dir, "inspect.txt").appendText(header + body)
-        } catch (_: Exception) {}
-        lastInspect = header + body
-        log("Captured screen: $pkg (${body.lines().size} nodes).")
-    }
-
-    private fun dump(n: AccessibilityNodeInfo?, depth: Int, sb: StringBuilder) {
-        if (n == null) return
-        val pad = "  ".repeat(depth)
-        val cls = n.className?.toString()?.substringAfterLast('.') ?: "?"
-        val id = n.viewIdResourceName?.substringAfterLast('/') ?: ""
-        val txt = n.text?.toString() ?: ""
-        val hint = try { n.hintText?.toString() ?: "" } catch (_: Exception) { "" }
-        val desc = n.contentDescription?.toString() ?: ""
-        val flags = buildString {
-            if (n.isClickable) append("click "); if (n.isEditable) append("edit ")
-            if (n.isCheckable) append("checkable "); if (n.isChecked) append("checked ")
-        }
-        sb.append(pad).append(cls)
-        if (id.isNotEmpty()) sb.append(" #").append(id)
-        if (txt.isNotEmpty()) sb.append("  text=\"").append(txt.take(60)).append('"')
-        if (hint.isNotEmpty()) sb.append("  hint=\"").append(hint.take(40)).append('"')
-        if (desc.isNotEmpty()) sb.append("  desc=\"").append(desc.take(40)).append('"')
-        if (flags.isNotEmpty()) sb.append("  [").append(flags.trim()).append(']')
-        sb.append('\n')
-        for (i in 0 until n.childCount) dump(n.getChild(i), depth + 1, sb)
-    }
-
     // ---- node helpers ----
     private fun collect(root: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> {
         val out = ArrayList<AccessibilityNodeInfo>()
@@ -375,8 +334,6 @@ class BridgeService : AccessibilityService() {
 
     companion object {
         @Volatile var instance: BridgeService? = null
-        @Volatile var inspectArmed = false
-        @Volatile var lastInspect = ""
         val lines = ArrayList<String>()
         var listener: (() -> Unit)? = null
         private const val CHAN = "mpgbridge"

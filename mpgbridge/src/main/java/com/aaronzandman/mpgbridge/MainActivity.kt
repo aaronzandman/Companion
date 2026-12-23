@@ -20,13 +20,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.FileProvider
 import org.json.JSONObject
-import java.io.File
 
 /**
- * MPG Bridge home screen. Receives the day's trips from Companion (intent extra "data"), lets you pick the
- * target MPG app, turn on accessibility, inspect a screen for tuning, and run the auto-fill.
+ * MPG Bridge home screen. Receives the day's trips from Companion (intent extra "data") or a CSV import, lets
+ * you pick the target MPG app, turn on accessibility, review/edit the trips, and run the auto-fill.
  */
 class MainActivity : Activity() {
 
@@ -37,7 +35,6 @@ class MainActivity : Activity() {
     private lateinit var tripsBox: LinearLayout
     private lateinit var targetLine: TextView
     private lateinit var a11yLine: TextView
-    private lateinit var inspectBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -104,14 +101,6 @@ class MainActivity : Activity() {
         runBox.addView(toggleRow("Auto-save each trip (off = you tap Save)", Trips.autoSave(this)) { Trips.setAutoSave(this, it) })
         col.addView(card("Run", runBox))
 
-        val insBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        insBox.addView(body("For tuning: arm inspect, open the MPG Dashboard and a New Trip screen, then share the dump."))
-        inspectBtn = btn("Arm inspect") { toggleInspect() }
-        insBox.addView(inspectBtn)
-        insBox.addView(btn("Share the dump") { shareDump() })
-        insBox.addView(btn("Clear the dump") { File(File(filesDir, "inspect"), "inspect.txt").delete(); BridgeService.lastInspect = ""; toast("Cleared.") })
-        col.addView(card("Inspect (tuning)", insBox))
-
         status = body(""); status.typeface = Typeface.MONOSPACE; status.textSize = 12f
         col.addView(card("Status", status))
 
@@ -128,7 +117,6 @@ class MainActivity : Activity() {
         val on = BridgeService.isEnabled(this)
         a11yLine.text = if (on) "\u2713 Accessibility is on." else "\u26A0 Accessibility is off \u2014 turn it on for \u201CMPG Bridge.\u201D"
         a11yLine.setTextColor(if (on) green else amber)
-        inspectBtn.text = if (BridgeService.inspectArmed) "Disarm inspect" else "Arm inspect"
         status.text = BridgeService.statusText()
     }
 
@@ -273,21 +261,6 @@ class MainActivity : Activity() {
         val svc = BridgeService.instance
         if (svc == null) { toast("Accessibility service not connected yet. Toggle it off/on."); return }
         toast(svc.beginRun()); refresh()
-    }
-
-    private fun toggleInspect() {
-        BridgeService.inspectArmed = !BridgeService.inspectArmed
-        if (BridgeService.inspectArmed && !BridgeService.isEnabled(this)) toast("Turn on accessibility too.")
-        toast(if (BridgeService.inspectArmed) "Inspect armed \u2014 open the MPG screens." else "Inspect off.")
-        refresh()
-    }
-
-    private fun shareDump() {
-        val f = File(File(filesDir, "inspect"), "inspect.txt")
-        if (!f.exists() || f.length() == 0L) { toast("Nothing captured yet. Arm inspect and open the MPG screens."); return }
-        val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
-        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share inspect dump"))
     }
 
     private fun pickApp() {
