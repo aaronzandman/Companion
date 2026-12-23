@@ -88,6 +88,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <receiver android:name=".MpgLoggedReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.aaronzandman.companion.MPG_LOGGED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".VanScanReceiver" android:exported="false" />
         <receiver android:name=".VanPollReceiver" android:exported="false" />
         <receiver android:name=".StoreLapReceiver" android:exported="false" />

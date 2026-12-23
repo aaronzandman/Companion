@@ -101,7 +101,7 @@ class BridgeService : AccessibilityService() {
         if (opening) return   // we already tapped Log New Trip; wait for the form instead of tapping again
         if (expectSaveForIdx >= 0) {
             val t = tripAt(expectSaveForIdx)
-            if (t != null) { Trips.markDone(this, t.optString("key")); log("Trip ${expectSaveForIdx + 1} logged.") }
+            if (t != null) { val k = t.optString("key"); Trips.markDone(this, k); reportSaved(k); log("Trip ${expectSaveForIdx + 1} logged.") }
             expectSaveForIdx = -1
         }
         filledForIdx = -1; awaitFinalizeForIdx = -1; dateTarget = null
@@ -232,6 +232,16 @@ class BridgeService : AccessibilityService() {
         launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(launch)
         return "Running. Switch to the MPG app if it doesn't come up."
+    }
+
+    /** Tell Companion a trip it handed us was actually saved, so it flags that trip as logged. CSV rows
+     *  (keys starting "csv:") don't come from Companion, so they're not reported. */
+    private fun reportSaved(key: String) {
+        if (key.isEmpty() || key.startsWith("csv:")) return
+        try {
+            sendBroadcast(Intent().setClassName("com.aaronzandman.companion", "com.aaronzandman.companion.MpgLoggedReceiver")
+                .setAction("com.aaronzandman.companion.MPG_LOGGED").putExtra("key", key))
+        } catch (_: Exception) {}
     }
 
     fun stopRun() { running = false; filledForIdx = -1; expectSaveForIdx = -1; opening = false; log("Stopped."); notify(null) }
