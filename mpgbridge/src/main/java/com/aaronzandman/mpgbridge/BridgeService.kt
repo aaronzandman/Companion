@@ -39,6 +39,7 @@ class BridgeService : AccessibilityService() {
         val dateLabel = listOf("Date Of Trip", "Date of Trip", "Date")
         val save = listOf("Save")
         val cancel = listOf("Cancel")
+        val ok = listOf("OK")
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -51,6 +52,12 @@ class BridgeService : AccessibilityService() {
     private var expectSaveForIdx = -1  // trip to mark "logged" when we next land on the Dashboard
     private var actToken = 0
     @Volatile private var opening = false   // tapped "Log New Trip", waiting for the form to appear
+    private var dateTarget: IntArray? = null    // [y,m,d] we're steering the date picker toward
+    private var awaitFinalizeForIdx = -1        // form filled, came back from the date picker: still need to save/wait
+    private var dateNavSteps = 0                // guard against looping in the month picker
+
+    private val MONTHS = listOf("January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December")
 
     override fun onServiceConnected() {
         instance = this
@@ -76,12 +83,17 @@ class BridgeService : AccessibilityService() {
         val target = Trips.targetPkg(this)
         if (target.isNotEmpty() && pkg != target) return
         when {
+            // Date picker open (we steered it there): navigate month + day + OK.
+            dateTarget != null && isDatePicker(root) -> onDatePicker(root)
             // The New Trip form: it has a Purpose field AND the "For Personal Use?" row. (Don't test the title
             // "New Trip" — the Dashboard's "Log New Trip" button contains that substring.)
             findEditableByLabel(root, Sel.purposeLabel) != null && hasText(root, Sel.personalLabel) -> onNewTrip(root)
             hasText(root, Sel.logNewTrip) -> onDashboard(root)
         }
     }
+
+    private fun isDatePicker(root: AccessibilityNodeInfo): Boolean =
+        hasText(root, listOf("Select date")) || collect(root).any { it.contentDescription?.toString()?.contains("Change to next month") == true }
 
     // ---- Dashboard: advance and open the next trip ----
     private fun onDashboard(root: AccessibilityNodeInfo) {
@@ -91,19 +103,22 @@ class BridgeService : AccessibilityService() {
             if (t != null) { Trips.markDone(this, t.optString("key")); log("Trip ${expectSaveForIdx + 1} logged.") }
             expectSaveForIdx = -1
         }
-        filledForIdx = -1
+        filledForIdx = -1; awaitFinalizeForIdx = -1; dateTarget = null
         idx = nextUnfinished(if (idx < 0) 0 else idx)
         if (idx >= Trips.count(this)) { finish("All trips handled. Check MPG's list."); return }
         val btn = findClickableByText(root, Sel.logNewTrip)
         if (btn != null && click(btn)) { opening = true; log("Opening trip ${idx + 1} of ${Trips.count(this)}\u2026"); notify("Opening trip ${idx + 1}\u2026") }
     }
 
-    // ---- New Trip form: read Start, fill the rest, leave Start ----
+    // ---- New Trip form: read Start, fill the rest, leave Start, drive the date picker ----
     private fun onNewTrip(root: AccessibilityNodeInfo) {
         opening = false
         if (idx >= Trips.count(this)) return
-        if (filledForIdx == idx) return                // already handled this screen instance
         val t = tripAt(idx) ?: return
+        if (filledForIdx == idx) {   // already filled; finalize once the date picker (if any) is done
+            if (awaitFinalizeForIdx == idx && dateTarget == null) { awaitFinalizeForIdx = -1; finalize(root, t) }
+            return
+        }
 
         val startNode = findStartField(root)
         val start = startNode?.text?.toString()?.filter { it.isDigit() }?.toIntOrNull()
@@ -117,48 +132,87 @@ class BridgeService : AccessibilityService() {
         if (start != null && end != null && start == end) {
             log("Trip ${idx + 1} is 0 miles (start = end = $start) \u2014 skipping.")
             Trips.markDone(this, t.optString("key"))
-            filledForIdx = idx          // don't re-fire on this closing sheet
+            filledForIdx = idx
             expectSaveForIdx = -1
             val cancel = findClickableByText(root, Sel.cancel)
             if (cancel == null || !click(cancel)) performGlobalAction(GLOBAL_ACTION_BACK)
             return
         }
 
-        var filled = "Trip ${idx + 1}: "
-        findEditableByLabel(root, Sel.purposeLabel)?.let { setText(it, t.optString("purpose").take(100)); filled += "purpose\u2713 " }
-        val endNode = findEndField(root)
-        if (end != null && endNode != null) { setText(endNode, end.toString()); filled += "end $end\u2713 " }
+        findEditableByLabel(root, Sel.purposeLabel)?.let { setText(it, t.optString("purpose").take(100)) }
+        findEndField(root)?.let { if (end != null) setText(it, end.toString()) }
         setPersonal(root, t.optBoolean("personal"))
-        filled += if (t.optBoolean("personal")) "personal\u2713 " else ""
-
-        // Date is a date-PICKER (not typeable), so read what MPG shows and flag only if it's the wrong day.
-        val date = Trips.date(this)
-        var dateNote = ""
-        val want = String.format(Locale.US, "%02d/%02d/%04d", date.optInt("m"), date.optInt("d"), date.optInt("y"))
-        val dn = findEditableByLabel(root, Sel.dateLabel)
-        val shown = dn?.text?.toString()?.trim() ?: ""
-        if (date.has("m") && shown.isNotEmpty() && shown != want)
-            dateNote = " \u26A0 MPG shows $shown \u2014 open its date picker and set $want."
-        else if (shown == want) filled += "date\u2713 "
-
         filledForIdx = idx
-        expectSaveForIdx = idx
-        val startMsg = if (start != null) "start $start (from MPG)" else "start: left as-is"
-        log("Filled trip ${idx + 1}: $startMsg \u2192 end ${end ?: "?"}.$dateNote")
+        val startMsg = if (start != null) "start $start" else "start left as-is"
+        log("Filled trip ${idx + 1}: $startMsg \u2192 end ${end ?: "?"}, ${if (t.optBoolean("personal")) "personal" else "business"}.")
 
-        // sanity check against what Companion expected
         val est = t.opt("estStart")
         if (start != null && est is Number && Math.abs(start - est.toInt()) > 2)
-            log("Note: Companion expected ~${est.toInt()} at the start; MPG shows $start. Fix in MPG if its number is wrong.")
+            log("Note: Companion expected ~${est.toInt()} at start; MPG shows $start.")
 
-        if (Trips.autoSave(this)) {
+        // Date: if MPG shows the wrong day and we know the day, drive its date picker; otherwise finalize.
+        val date = Trips.date(this)
+        val want = dateStr(date)
+        val shown = findEditableByLabel(root, Sel.dateLabel)?.text?.toString()?.trim() ?: ""
+        if (date.has("m") && want.isNotEmpty() && shown.isNotEmpty() && shown != want) {
+            dateTarget = intArrayOf(date.optInt("y"), date.optInt("m"), date.optInt("d"))
+            dateNavSteps = 0; awaitFinalizeForIdx = idx
+            log("Setting date to $want\u2026")
+            if (!tapPickDate(root)) { dateTarget = null; awaitFinalizeForIdx = -1; finalize(root, t) }
+            return
+        }
+        finalize(root, t)
+    }
+
+    private fun dateStr(date: JSONObject): String =
+        if (date.has("m")) String.format(Locale.US, "%02d/%02d/%04d", date.optInt("m"), date.optInt("d"), date.optInt("y")) else ""
+
+    /** Save (or wait for the user to Save). Won't auto-save while the date is still wrong. */
+    private fun finalize(root: AccessibilityNodeInfo, t: JSONObject) {
+        val date = Trips.date(this)
+        val want = dateStr(date)
+        val shown = findEditableByLabel(root, Sel.dateLabel)?.text?.toString()?.trim() ?: ""
+        val dateOk = want.isEmpty() || shown.isEmpty() || shown == want
+        val note = if (!dateOk) " \u26A0 MPG shows $shown \u2014 set $want in the date picker." else ""
+        expectSaveForIdx = idx
+        if (Trips.autoSave(this) && dateOk) {
             val save = findClickableByText(root, Sel.save)
             if (save != null && click(save)) { log("Auto-saved trip ${idx + 1}."); notify("Saved trip ${idx + 1}") }
-            else log("Couldn't find Save \u2014 tap it yourself.")
+            else log("Couldn't find Save on trip ${idx + 1} \u2014 tap it yourself.")
         } else {
             notify("Trip ${idx + 1} filled \u2014 check & tap Save")
-            log("$filled\nCheck the fields and tap Save. (Start is left alone.)")
+            log("Trip ${idx + 1} ready. Check it and tap Save.$note")
         }
+    }
+
+    private fun tapPickDate(root: AccessibilityNodeInfo): Boolean {
+        collect(root).firstOrNull { it.contentDescription?.toString()?.contains("Pick date") == true }?.let { return click(it) }
+        return findEditableByLabel(root, Sel.dateLabel)?.let { click(it) } ?: false
+    }
+    private fun clickByDesc(root: AccessibilityNodeInfo, desc: String): Boolean {
+        val n = collect(root).firstOrNull { it.contentDescription?.toString()?.contains(desc) == true } ?: return false
+        return click(n)
+    }
+
+    // ---- Material date picker: step months, click the day, tap OK ----
+    private fun onDatePicker(root: AccessibilityNodeInfo) {
+        val tgt = dateTarget ?: return
+        if (++dateNavSteps > 40) { log("Couldn't reach the month \u2014 set the date yourself."); dateTarget = null; findClickableByText(root, Sel.cancel)?.let { click(it) }; return }
+        val ty = tgt[0]; val tm = tgt[1]; val td = tgt[2]
+        // month header e.g. "December 2026"
+        val header = collect(root).mapNotNull { it.text?.toString() }
+            .firstOrNull { val p = it.trim().split(" "); p.size == 2 && MONTHS.contains(p[0]) && p[1].length == 4 && p[1].all { c -> c.isDigit() } }
+        if (header != null) {
+            val p = header.trim().split(" "); val sIdx = p[1].toInt() * 12 + MONTHS.indexOf(p[0]); val tIdx = ty * 12 + (tm - 1)
+            if (sIdx != tIdx) { clickByDesc(root, if (tIdx < sIdx) "Change to previous month" else "Change to next month"); return }
+        }
+        val wantCell = "${MONTHS[tm - 1]} $td, $ty"   // e.g. "December 16, 2026" (unique within the month)
+        val cell = collect(root).firstOrNull { it.text?.toString()?.contains(wantCell) == true } ?: return
+        if (cell.isChecked) {
+            findClickableByText(root, Sel.ok)?.let { click(it) }
+            dateTarget = null
+            log("Date set to ${dateStr(Trips.date(this))}.")
+        } else click(cell)
     }
 
     // ---- public control (called from MainActivity) ----
@@ -168,6 +222,7 @@ class BridgeService : AccessibilityService() {
         val target = Trips.targetPkg(this)
         if (target.isEmpty()) return "Pick the MPG app first."
         running = true; filledForIdx = -1; expectSaveForIdx = -1; opening = false
+        awaitFinalizeForIdx = -1; dateTarget = null
         idx = nextUnfinished(0)
         if (idx >= n) { running = false; return "Every trip for this day is already logged." }
         log("Run started: ${n - idx} trip(s) to go. Opening the MPG app\u2026")
