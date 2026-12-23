@@ -41,6 +41,22 @@ object Trips {
         return "$n trip${if (n == 1) "" else "s"} for $dateStr" + if (doneN > 0) " \u00B7 $doneN already logged" else ""
     }
 
+    // ---- editing the working copy (from the preview screen) ----
+    fun tripAt(c: Context, i: Int): JSONObject? = list(c).let { if (i in 0 until it.length()) it.getJSONObject(i) else null }
+    fun updateTrip(c: Context, i: Int, mut: (JSONObject) -> Unit) {
+        val p = payload(c) ?: return
+        val arr = p.optJSONArray("trips") ?: return
+        if (i !in 0 until arr.length()) return
+        mut(arr.getJSONObject(i))
+        prefs(c).edit().putString(KEY_PAYLOAD, p.toString()).apply()
+    }
+    /** The end odometer shown in the preview: explicit endOdo, else Companion's expected start + miles. */
+    fun previewEnd(t: JSONObject): Int? = when {
+        !t.isNull("endOdo") -> t.optInt("endOdo")
+        t.has("estStart") -> t.optInt("estStart") + t.optInt("miles", 0)
+        else -> null
+    }
+
     // ---- per-trip "logged" marks (same idea as Companion's mpgDone), 60-day cleanup ----
     private fun doneObj(c: Context) = try { JSONObject(prefs(c).getString(KEY_DONE, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
     fun isDone(c: Context, key: String) = key.isNotEmpty() && doneObj(c).has(key)
@@ -50,6 +66,10 @@ object Trips {
         val cut = System.currentTimeMillis() - 60L * 86_400_000L
         o.keys().asSequence().toList().forEach { if (o.optLong(it) < cut) o.remove(it) }
         prefs(c).edit().putString(KEY_DONE, o.toString()).apply()
+    }
+    fun undoDone(c: Context, key: String) {   // "resend this day again"
+        if (key.isEmpty()) return
+        val o = doneObj(c); o.remove(key); prefs(c).edit().putString(KEY_DONE, o.toString()).apply()
     }
     fun clearDone(c: Context) = prefs(c).edit().remove(KEY_DONE).apply()
 

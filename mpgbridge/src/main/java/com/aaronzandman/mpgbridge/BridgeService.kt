@@ -4,7 +4,9 @@ import android.accessibilityservice.AccessibilityService
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -239,7 +241,7 @@ class BridgeService : AccessibilityService() {
     private fun nextUnfinished(from: Int): Int {
         var i = from
         val list = Trips.list(this)
-        while (i < list.length() && Trips.isDone(this, list.getJSONObject(i).optString("key"))) i++
+        while (i < list.length() && (list.getJSONObject(i).optBoolean("skip") || Trips.isDone(this, list.getJSONObject(i).optString("key")))) i++
         return i
     }
     private fun tripAt(i: Int): JSONObject? = Trips.list(this).let { if (i in 0 until it.length()) it.getJSONObject(i) else null }
@@ -359,10 +361,16 @@ class BridgeService : AccessibilityService() {
         if (text == null) { nm.cancel(NOTE_ID); return }
         if (android.os.Build.VERSION.SDK_INT >= 26)
             nm.createNotificationChannel(NotificationChannel(CHAN, "MPG Bridge", NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, CHAN)
+        val b = Notification.Builder(this, CHAN)
             .setSmallIcon(android.R.drawable.ic_menu_edit)
-            .setContentTitle("MPG Bridge").setContentText(text).setOnlyAlertOnce(true).setOngoing(running).build()
-        nm.notify(NOTE_ID, n)
+            .setContentTitle("MPG Bridge").setContentText(text).setOnlyAlertOnce(true).setOngoing(running)
+        if (running) {
+            val stop = PendingIntent.getBroadcast(this, 1, Intent(this, StopReceiver::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            @Suppress("DEPRECATION")
+            b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop)
+        }
+        nm.notify(NOTE_ID, b.build())
     }
 
     companion object {

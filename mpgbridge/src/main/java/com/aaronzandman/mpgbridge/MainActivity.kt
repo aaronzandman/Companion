@@ -8,16 +8,20 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -30,6 +34,7 @@ class MainActivity : Activity() {
     private val amber = Color.parseColor("#B45309")
     private lateinit var status: TextView
     private lateinit var summary: TextView
+    private lateinit var tripsBox: LinearLayout
     private lateinit var targetLine: TextView
     private lateinit var a11yLine: TextView
     private lateinit var inspectBtn: Button
@@ -69,6 +74,14 @@ class MainActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(24)) }
 
         summary = body(""); col.addView(card("The day's trips", summary))
+
+        tripsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tripsWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tripsWrap.addView(body("Tap a trip to edit it before sending. \u2713 Logged trips can be resent."))
+        tripsWrap.addView(tripsBox)
+        tripsWrap.addView(btn("Clear all \u2018logged\u2019 marks") { Trips.clearDone(this); renderTrips(); toast("All marked not-logged.") })
+        col.addView(card("Preview & edit", tripsWrap))
+
         targetLine = body(""); a11yLine = body("")
         val setup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         setup.addView(a11yLine)
@@ -102,6 +115,7 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         summary.text = Trips.summary(this)
+        renderTrips()
         val tp = Trips.targetPkg(this)
         targetLine.text = if (tp.isEmpty()) "No app picked yet." else "Target app: ${labelFor(tp)}  ($tp)"
         val on = BridgeService.isEnabled(this)
@@ -109,6 +123,91 @@ class MainActivity : Activity() {
         a11yLine.setTextColor(if (on) green else amber)
         inspectBtn.text = if (BridgeService.inspectArmed) "Disarm inspect" else "Arm inspect"
         status.text = BridgeService.statusText()
+    }
+
+    // ---- preview list ----
+    private fun renderTrips() {
+        tripsBox.removeAllViews()
+        val list = Trips.list(this)
+        if (list.length() == 0) { tripsBox.addView(body("No trips yet. Send a day from Companion.")); return }
+        for (i in 0 until list.length()) tripsBox.addView(tripRow(i, list.getJSONObject(i)))
+    }
+
+    private fun tripRow(i: Int, t: JSONObject): View {
+        val key = t.optString("key")
+        val done = Trips.isDone(this, key)
+        val skip = t.optBoolean("skip")
+        val personal = t.optBoolean("personal")
+        val start = if (t.has("estStart")) t.optInt("estStart").toString() else "?"
+        val end = Trips.previewEnd(t)?.toString() ?: "?"
+        val miles = t.optInt("miles", 0)
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (skip) Color.parseColor("#ECECEC") else Color.WHITE); cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#E1E5E3"))
+            }
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) }
+            setOnClickListener { editTrip(i) }
+        }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(this).apply {
+            text = t.optString("purpose").ifEmpty { "(no purpose)" }
+            textSize = 15f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.parseColor("#1A1A1A"))
+            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        })
+        val statusTxt = if (done) "\u2713 Logged" else if (skip) "Skipped" else "Pending"
+        val statusCol = if (done) green else if (skip) Color.parseColor("#999999") else amber
+        head.addView(TextView(this).apply { text = statusTxt; textSize = 12f; setTypeface(typeface, Typeface.BOLD); setTextColor(statusCol) })
+        row.addView(head)
+        row.addView(TextView(this).apply {
+            text = "$start \u2192 $end  \u00B7  $miles mi  \u00B7  ${if (personal) "Personal" else "Business"}"
+            textSize = 13f; setTextColor(Color.parseColor("#5A5A5A")); setPadding(0, dp(2), 0, 0)
+        })
+        if (done) row.addView(Button(this).apply {
+            text = "Resend this day"; isAllCaps = false; textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4) }
+            setOnClickListener { Trips.undoDone(this@MainActivity, key); renderTrips(); toast("Will log again on the next run.") }
+        })
+        return row
+    }
+
+    private fun editTrip(i: Int) {
+        val t = Trips.tripAt(this, i) ?: return
+        val pad = dp(18)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, dp(8), pad, 0) }
+        box.addView(TextView(this).apply { text = "Purpose / Description"; textSize = 12f; setTextColor(green) })
+        val purpose = EditText(this).apply { setText(t.optString("purpose")); setSingleLine() }
+        box.addView(purpose)
+        box.addView(TextView(this).apply { text = "End odometer (blank = start + ${t.optInt("miles", 0)} mi)"; textSize = 12f; setTextColor(green); setPadding(0, dp(10), 0, 0) })
+        val end = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(if (!t.isNull("endOdo")) t.optInt("endOdo").toString() else "")
+            hint = Trips.previewEnd(t)?.toString() ?: ""
+        }
+        box.addView(end)
+        val personalSw = android.widget.Switch(this).apply { text = "For personal use"; isChecked = t.optBoolean("personal"); setPadding(0, dp(12), 0, 0) }
+        box.addView(personalSw)
+        val skipCb = CheckBox(this).apply { text = "Skip this trip (don't send)"; isChecked = t.optBoolean("skip") }
+        box.addView(skipCb)
+
+        val b = AlertDialog.Builder(this).setTitle("Edit trip").setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                Trips.updateTrip(this, i) { o ->
+                    o.put("purpose", purpose.text.toString().trim())
+                    val e = end.text.toString().trim().toIntOrNull()
+                    if (e != null) o.put("endOdo", e) else o.put("endOdo", JSONObject.NULL)
+                    o.put("personal", personalSw.isChecked)
+                    o.put("skip", skipCb.isChecked)
+                }
+                renderTrips()
+            }
+            .setNegativeButton("Cancel", null)
+        if (Trips.isDone(this, t.optString("key")))
+            b.setNeutralButton("Resend") { _, _ -> Trips.undoDone(this, t.optString("key")); renderTrips() }
+        b.show()
     }
 
     private fun run() {
