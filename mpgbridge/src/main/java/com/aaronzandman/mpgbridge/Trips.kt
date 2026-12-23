@@ -54,7 +54,9 @@ object Trips {
     fun clearDone(c: Context) = prefs(c).edit().remove(KEY_DONE).apply()
 
     // ---- settings ----
-    fun targetPkg(c: Context): String = prefs(c).getString("targetPkg", "") ?: ""
+    // Default to the known Publix MPG app; the user can still re-pick in settings.
+    const val DEFAULT_MPG = "com.publix.mileagetracking"
+    fun targetPkg(c: Context): String = prefs(c).getString("targetPkg", DEFAULT_MPG) ?: DEFAULT_MPG
     fun setTargetPkg(c: Context, p: String) = prefs(c).edit().putString("targetPkg", p).apply()
     fun autoSave(c: Context): Boolean = prefs(c).getBoolean("autoSave", false)
     fun setAutoSave(c: Context, v: Boolean) = prefs(c).edit().putBoolean("autoSave", v).apply()

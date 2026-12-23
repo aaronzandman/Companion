@@ -50,6 +50,7 @@ class BridgeService : AccessibilityService() {
     private var filledForIdx = -1      // which trip index is filled and awaiting Save (-1 = none)
     private var expectSaveForIdx = -1  // trip to mark "logged" when we next land on the Dashboard
     private var actToken = 0
+    @Volatile private var opening = false   // tapped "Log New Trip", waiting for the form to appear
 
     override fun onServiceConnected() {
         instance = this
@@ -75,13 +76,16 @@ class BridgeService : AccessibilityService() {
         val target = Trips.targetPkg(this)
         if (target.isNotEmpty() && pkg != target) return
         when {
-            hasText(root, Sel.newTripTitle) || (findEditableByLabel(root, Sel.purposeLabel) != null && hasText(root, Sel.personalLabel)) -> onNewTrip(root)
+            // The New Trip form: it has a Purpose field AND the "For Personal Use?" row. (Don't test the title
+            // "New Trip" — the Dashboard's "Log New Trip" button contains that substring.)
+            findEditableByLabel(root, Sel.purposeLabel) != null && hasText(root, Sel.personalLabel) -> onNewTrip(root)
             hasText(root, Sel.logNewTrip) -> onDashboard(root)
         }
     }
 
     // ---- Dashboard: advance and open the next trip ----
     private fun onDashboard(root: AccessibilityNodeInfo) {
+        if (opening) return   // we already tapped Log New Trip; wait for the form instead of tapping again
         if (expectSaveForIdx >= 0) {
             val t = tripAt(expectSaveForIdx)
             if (t != null) { Trips.markDone(this, t.optString("key")); log("Trip ${expectSaveForIdx + 1} logged.") }
@@ -91,11 +95,12 @@ class BridgeService : AccessibilityService() {
         idx = nextUnfinished(if (idx < 0) 0 else idx)
         if (idx >= Trips.count(this)) { finish("All trips handled. Check MPG's list."); return }
         val btn = findClickableByText(root, Sel.logNewTrip)
-        if (btn != null && click(btn)) { log("Opening trip ${idx + 1} of ${Trips.count(this)}\u2026"); notify("Opening trip ${idx + 1}\u2026") }
+        if (btn != null && click(btn)) { opening = true; log("Opening trip ${idx + 1} of ${Trips.count(this)}\u2026"); notify("Opening trip ${idx + 1}\u2026") }
     }
 
     // ---- New Trip form: read Start, fill the rest, leave Start ----
     private fun onNewTrip(root: AccessibilityNodeInfo) {
+        opening = false
         if (idx >= Trips.count(this)) return
         if (filledForIdx == idx) return                // already handled this screen instance
         val t = tripAt(idx) ?: return
@@ -108,13 +113,13 @@ class BridgeService : AccessibilityService() {
             else -> null
         }
 
-        // skip-if-zero: a trip with no miles is cancelled, never logged
+        // skip-if-zero: a trip with no miles is cancelled, never logged. Mark it handled so it isn't retried.
         if (start != null && end != null && start == end) {
             log("Trip ${idx + 1} is 0 miles (start = end = $start) \u2014 skipping.")
-            val cancel = findClickableByText(root, Sel.cancel)
-            filledForIdx = idx
-            idx = nextUnfinished(idx + 1)
+            Trips.markDone(this, t.optString("key"))
+            filledForIdx = idx          // don't re-fire on this closing sheet
             expectSaveForIdx = -1
+            val cancel = findClickableByText(root, Sel.cancel)
             if (cancel == null || !click(cancel)) performGlobalAction(GLOBAL_ACTION_BACK)
             return
         }
@@ -126,15 +131,15 @@ class BridgeService : AccessibilityService() {
         setPersonal(root, t.optBoolean("personal"))
         filled += if (t.optBoolean("personal")) "personal\u2713 " else ""
 
-        // Date: set only when not today's log and the field is directly editable; otherwise flag it.
+        // Date is a date-PICKER (not typeable), so read what MPG shows and flag only if it's the wrong day.
         val date = Trips.date(this)
         var dateNote = ""
-        if (!date.optBoolean("today")) {
-            val dn = findEditableByLabel(root, Sel.dateLabel)
-            val want = "${date.optInt("m")}/${date.optInt("d")}/${date.optInt("y")}"
-            if (dn != null && dn.isEditable) { setText(dn, want); filled += "date\u2713 " }
-            else dateNote = " \u26A0 Set the date to $want yourself."
-        }
+        val want = String.format(Locale.US, "%02d/%02d/%04d", date.optInt("m"), date.optInt("d"), date.optInt("y"))
+        val dn = findEditableByLabel(root, Sel.dateLabel)
+        val shown = dn?.text?.toString()?.trim() ?: ""
+        if (date.has("m") && shown.isNotEmpty() && shown != want)
+            dateNote = " \u26A0 MPG shows $shown \u2014 open its date picker and set $want."
+        else if (shown == want) filled += "date\u2713 "
 
         filledForIdx = idx
         expectSaveForIdx = idx
@@ -162,7 +167,7 @@ class BridgeService : AccessibilityService() {
         if (n == 0) return "No trips to log. Send a day from Companion first."
         val target = Trips.targetPkg(this)
         if (target.isEmpty()) return "Pick the MPG app first."
-        running = true; filledForIdx = -1; expectSaveForIdx = -1
+        running = true; filledForIdx = -1; expectSaveForIdx = -1; opening = false
         idx = nextUnfinished(0)
         if (idx >= n) { running = false; return "Every trip for this day is already logged." }
         log("Run started: ${n - idx} trip(s) to go. Opening the MPG app\u2026")
@@ -173,8 +178,8 @@ class BridgeService : AccessibilityService() {
         return "Running. Switch to the MPG app if it doesn't come up."
     }
 
-    fun stopRun() { running = false; filledForIdx = -1; expectSaveForIdx = -1; log("Stopped."); notify(null) }
-    private fun finish(msg: String) { running = false; log(msg); notify(null) }
+    fun stopRun() { running = false; filledForIdx = -1; expectSaveForIdx = -1; opening = false; log("Stopped."); notify(null) }
+    private fun finish(msg: String) { running = false; opening = false; log(msg); notify(null) }
 
     private fun nextUnfinished(from: Int): Int {
         var i = from
@@ -244,21 +249,31 @@ class BridgeService : AccessibilityService() {
         return all.firstOrNull { (it.isClickable) && matches(textOf(it), any) }
             ?: all.firstOrNull { matches(it.text?.toString() ?: "", any) || matches(it.contentDescription?.toString() ?: "", any) }
     }
-    private fun findEditableByLabel(root: AccessibilityNodeInfo, label: List<String>): AccessibilityNodeInfo? {
-        val edits = collect(root).filter { it.isEditable || (it.className?.contains("EditText") == true) }
-        return edits.firstOrNull { matches(textOf(it), label) }
+    /** This MPG app is Jetpack Compose: each field's floating label (Start / End / Purpose / Date Of Trip) is a
+     *  CHILD TextView of the field, not the field's own text/hint. So match on the field plus its descendants. */
+    private fun labelText(n: AccessibilityNodeInfo): String {
+        val sb = StringBuilder()
+        for (node in collect(n)) {
+            node.text?.let { sb.append(it).append(' ') }
+            node.contentDescription?.let { sb.append(it).append(' ') }
+            try { node.hintText?.let { sb.append(it).append(' ') } } catch (_: Exception) {}
+        }
+        return sb.toString()
     }
-    /** Start = the editable field labelled Start (it holds the pre-filled number). Falls back to a numeric editable field. */
+    private fun editableFields(root: AccessibilityNodeInfo) =
+        collect(root).filter { it.isEditable || (it.className?.contains("EditText") == true) }
+    private fun findEditableByLabel(root: AccessibilityNodeInfo, label: List<String>): AccessibilityNodeInfo? =
+        editableFields(root).firstOrNull { matches(labelText(it), label) }
+    /** Start = the field labelled Start; its own text holds the pre-filled odometer. */
     private fun findStartField(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         findEditableByLabel(root, Sel.startLabel)?.let { return it }
-        val numeric = collect(root).filter { (it.isEditable) && (it.text?.toString()?.trim()?.toIntOrNull() != null) }
-        return numeric.firstOrNull()
+        return editableFields(root).firstOrNull { it.text?.toString()?.trim()?.toIntOrNull() != null }
     }
     private fun findEndField(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        findEditableByLabel(root, Sel.endLabel)?.let { return it }
-        // fallback: an empty editable field that isn't the Start field
+        // Prefer the field whose label is exactly End (not "Ending Odometer" header, which isn't a field).
+        editableFields(root).firstOrNull { it.isEditable && matches(labelText(it), Sel.endLabel) && !matches(labelText(it), Sel.startLabel) }?.let { return it }
         val start = findStartField(root)
-        return collect(root).firstOrNull { it.isEditable && it != start && (it.text?.toString().isNullOrBlank()) }
+        return editableFields(root).firstOrNull { it.isEditable && it != start && it.text?.toString().isNullOrBlank() }
     }
     private fun setPersonal(root: AccessibilityNodeInfo, want: Boolean) {
         val sw = collect(root).firstOrNull { (it.isCheckable || it.className?.contains("Switch") == true) } ?: return
