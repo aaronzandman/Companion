@@ -712,8 +712,21 @@ function driveMiles(segs){ let m=0, any=false; segs.filter(g=>g.type==="DRIVE").
 function visitTickets(g){
   if(!g||g.type!=="STORE") return [];
   if(g.orders!=null&&g.orders!=="") return String(g.orders).split(/[^0-9]+/).filter(Boolean);
-  const end=g.end||Date.now();
-  return [...new Set((S.dispatches||[]).filter(d=>String(d.store)===String(g.store)&&d.receivedAt<=end&&d.receivedAt>=end-14*864e5).sort((a,b)=>a.receivedAt-b.receivedAt).map(d=>String(d.order)))];
+  const end=g.end||Date.now(), DAY=864e5;
+  // A call attaches to a store visit when the visit falls inside the order's working span.
+  // SAP orders stay open for weeks, so match from creation until a few days past the due date
+  // (not a flat 14 days from creation). Dispatch texts arrive near the work, so keep 14 days.
+  const active=d=>{
+    const made=d.receivedAt||0;
+    if(d.src==="sap"){
+      if(made>end+DAY) return false;                       // order didn't exist yet at the visit
+      const due=d.due||0;
+      return due>0 ? (end>=made-DAY && end<=due+3*DAY)      // within [created, due + grace]
+                   : (end>=made-DAY && end<=made+60*DAY);   // no due date: 60-day span
+    }
+    return made<=end && made>=end-14*DAY;                   // dispatch text: 14-day arrival window
+  };
+  return [...new Set((S.dispatches||[]).filter(d=>String(d.store)===String(g.store)&&active(d)).sort((a,b)=>(a.receivedAt||0)-(b.receivedAt||0)).map(d=>String(d.order)))];
 }
 const ticketTxt=g=>{ const t=visitTickets(g); return t.length?` · Tickets ${t.map(x=>"#"+x).join(", ")}`:""; };
 // Per-ticket billable lengths at a store (ms), split by the lap marks you tapped on the notification. Empty = one ticket.
