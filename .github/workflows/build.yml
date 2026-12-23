@@ -54,7 +54,7 @@ jobs:
       - name: Build the app
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle :app:assembleRelease :diag:assembleRelease :mousepad:assembleRelease :coder:assembleRelease :vandash:assembleRelease :relay:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+        run: gradle :app:assembleRelease :diag:assembleRelease :mousepad:assembleRelease :coder:assembleRelease :vandash:assembleRelease :relay:assembleRelease :mpgbridge:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Rename
         id: v
@@ -65,6 +65,7 @@ jobs:
           cp coder/build/outputs/apk/release/coder-release.apk VanCoder.apk
           cp vandash/build/outputs/apk/release/vandash-release.apk VanDash.apk
           cp relay/build/outputs/apk/release/relay-release.apk NextStop.apk
+          cp mpgbridge/build/outputs/apk/release/mpgbridge-release.apk MpgBridge.apk
           echo "ver=$(grep -oP 'appVersion = "\K[0-9.]+' app/build.gradle.kts).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
       - name: Signer fingerprint
@@ -89,6 +90,7 @@ jobs:
             Van Coder (separate app): https://github.com/AaronZandman/Companion/releases/latest/download/VanCoder.apk
             Van Dash (separate app, Android Auto store map): https://github.com/AaronZandman/Companion/releases/latest/download/VanDash.apk
             Next Stop (separate app, route punch list → navigation): https://github.com/AaronZandman/Companion/releases/latest/download/NextStop.apk
+            MPG Bridge (separate app, fills the native MPG app from Companion): https://github.com/AaronZandman/Companion/releases/latest/download/MpgBridge.apk
 
             Signing certificate SHA-256: ${{ steps.sig.outputs.fp }}
           files: |
@@ -98,6 +100,7 @@ jobs:
             VanCoder.apk
             VanDash.apk
             NextStop.apk
+            MpgBridge.apk
           make_latest: true
 
       - name: Save the build log for review (only if the build failed)

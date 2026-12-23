@@ -241,6 +241,8 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
       <select id="mpgDay" hidden></select>
       <div id="mpgList"></div>
       <button class="btn" id="mpgBtn">Log trips in MPG</button>
+      <button class="btn sec" id="mpgBridgeBtn">Fill the native MPG app (Bridge)</button>
+      <div class="hint" style="margin-top:4px">Use the Bridge when the MPG website is down: it fills the installed MPG app instead. Needs the MPG Bridge app.</div>
       <button class="btn sec" id="mpgAgain" hidden>Log this day again</button>
       <div class="hint" id="mpgNote" style="margin-top:6px"></div>
       </div>
@@ -1315,8 +1317,9 @@ function mpgAckMissing(){
   miss.forEach(d=>A.mpgAck(d,true)); track("mpg-ack"); refresh(); toast("Marked as already logged.");
 }
 $("mpgBtn").onclick=()=>openMpgDay($("mpgDay").value);
+$("mpgBridgeBtn").onclick=()=>openMpgDay($("mpgDay").value,"bridge");
 // Mileage goes to MPG only once the day is over: End my day (or arriving home) offers the whole day's trips as one batch.
-function openMpgDay(k){
+function openMpgDay(k,dest){
   const done=S.mpgDone||{};
   // If an earlier day was never submitted, offer to log the oldest missing day first.
   const miss=missingMpgDays(k);
@@ -1325,13 +1328,17 @@ function openMpgDay(k){
     const oldest=miss[0], thisName=k===dayKey(Date.now())?"today":dayName(new Date(k+"T12:00:00"));
     if(confirm(`${miss.length} earlier day${miss.length>1?"s have":" has"} mileage not logged in MPG:\n\n${names}\n\nLog the oldest (${dayName(new Date(oldest+"T12:00:00"))}) first?\n\nTap Cancel to log ${thisName} anyway.`)){
       $("mpgDay").value=oldest; const md=$("mailDay"); if(md){ md.value=oldest; } renderMpg();
-      return openMpgDay(oldest);
+      return openMpgDay(oldest,dest);
     }
   }
   const trips=mpgLeft(k);
   if(!trips.length){ toast("Nothing left to log for that day."); return; }
   const [y,m,d]=k.split("-").map(Number);
-  A.openMpg(JSON.stringify({date:{y,m,d,today:k===dayKey(Date.now())},trips:trips.map(t=>({key:t.key,purpose:t.purpose,estStart:t.startOdo,endOdo:t.adapter?t.endOdo:null,miles:t.mi!=null?t.mi:Math.round(t.miles),personal:t.personal,label:`${t.from} → ${t.to}${t.part?" ("+t.part+")":""}`}))})); track("mpg-open");
+  const payload=JSON.stringify({date:{y,m,d,today:k===dayKey(Date.now())},trips:trips.map(t=>({key:t.key,purpose:t.purpose,estStart:t.startOdo,endOdo:t.adapter?t.endOdo:null,miles:t.mi!=null?t.mi:Math.round(t.miles),personal:t.personal,label:`${t.from} → ${t.to}${t.part?" ("+t.part+")":""}`}))});
+  if(dest==="bridge"){
+    if(A.openMpgBridge){ A.openMpgBridge(payload); track("mpg-bridge"); }
+    else toast("Update Companion to use MPG Bridge.");
+  } else { A.openMpg(payload); track("mpg-open"); }
 };
 // ---- Oil life: miles left on the oil-change interval (default 5,000), counted from the odometer at the last change.
 // Until a change is marked, Ford's own oil-life percentage is used.

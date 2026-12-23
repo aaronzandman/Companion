@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MPG Bridge</string>
+    <string name="accessibility_desc">Fills the company MPG mileage app\'s New Trip form with the day\'s trips from Companion. It only reads the screen and taps/fills fields in the app you choose; it never sees your password and nothing leaves your phone.</string>
+</resources>

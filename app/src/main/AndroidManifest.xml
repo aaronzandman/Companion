@@ -37,6 +37,7 @@
     <!-- Time log emails go out through Outlook only. -->
     <queries>
         <package android:name="com.microsoft.office.outlook" />
+        <package android:name="com.aaronzandman.mpgbridge" />
     </queries>
 
     <application

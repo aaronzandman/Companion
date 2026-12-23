@@ -6,6 +6,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -707,6 +708,25 @@ class MainActivity : Activity() {
         /** Opens the MPG screen that fills in each trip for you to check and Save. */
         @JavascriptInterface fun openMpg(json: String) = runOnUiThread {
             startActivity(Intent(this@MainActivity, MpgActivity::class.java).putExtra("data", json))
+        }
+
+        /** Hands the same day's trips to the separate MPG Bridge app, which fills the NATIVE MPG app
+         *  via accessibility (for when the MPG website is down). Offers to install the Bridge if it's missing. */
+        @JavascriptInterface fun openMpgBridge(json: String) = runOnUiThread {
+            val it = Intent().setClassName("com.aaronzandman.mpgbridge", "com.aaronzandman.mpgbridge.MainActivity")
+                .putExtra("data", json).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                startActivity(it)
+            } catch (_: Exception) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("MPG Bridge isn't installed")
+                    .setMessage("MPG Bridge is a separate app that fills the native MPG app for you. Install it, then try again.")
+                    .setPositiveButton("Get MPG Bridge") { _, _ ->
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
+                            "https://github.com/AaronZandman/Companion/releases/latest/download/MpgBridge.apk")))
+                    }
+                    .setNegativeButton("Cancel", null).show()
+            }
         }
 
         /** Unlocks Companion+ or Companion++ with a code. Returns the new level, or 0 if the code is wrong. */
