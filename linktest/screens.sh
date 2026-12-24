@@ -11,4 +11,7 @@ adb shell am broadcast -n $P/.DemoReceiver --ez silent true; sleep 45; adb exec-
 adb shell "run-as $P sh -c 'cat files/reports/*'" > shots/reports.txt
 adb logcat -d -b crash > shots/crash.txt; adb logcat -d | grep -E "AndroidRuntime|FATAL" > shots/fatal.txt
 adb shell pidof $P > shots/alive.txt
+# Say in the log what happened, so a failure can be understood. The check itself is the last line.
+echo "== app process: $(cat shots/alive.txt)"; echo "== crash buffer:"; cat shots/crash.txt; echo "== lines the check matched:"; head -40 shots/fatal.txt
+echo "== saved reports:"; head -c 9000 shots/reports.txt
 test ! -s shots/fatal.txt
