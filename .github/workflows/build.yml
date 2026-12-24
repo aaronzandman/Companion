@@ -54,7 +54,7 @@ jobs:
       - name: Build the app
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle :app:testDebugUnitTest :app:assembleRelease :diag:assembleRelease :mousepad:assembleRelease :coder:assembleRelease :vandash:assembleRelease :relay:assembleRelease :mpgbridge:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+        run: gradle :app:testDebugUnitTest :app:assembleRelease :diag:assembleRelease :mousepad:assembleRelease :coder:assembleRelease :vandash:assembleRelease :relay:assembleRelease :mpgbridge:assembleRelease :teamq:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Rename
         id: v
@@ -66,6 +66,7 @@ jobs:
           cp vandash/build/outputs/apk/release/vandash-release.apk VanDash.apk
           cp relay/build/outputs/apk/release/relay-release.apk NextStop.apk
           cp mpgbridge/build/outputs/apk/release/mpgbridge-release.apk MpgBridge.apk
+          cp teamq/build/outputs/apk/release/teamq-release.apk TeamQueue.apk
           echo "ver=$(grep -oP 'appVersion = "\K[0-9.]+' app/build.gradle.kts).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
       - name: Signer fingerprint
@@ -91,6 +92,7 @@ jobs:
             Van Dash (separate app, Android Auto store map): https://github.com/AaronZandman/Companion/releases/latest/download/VanDash.apk
             Next Stop (separate app, route punch list → navigation): https://github.com/AaronZandman/Companion/releases/latest/download/NextStop.apk
             MPG Bridge (separate app, fills the native MPG app from Companion): https://github.com/AaronZandman/Companion/releases/latest/download/MpgBridge.apk
+            Team Queue (separate app, pulls the full team queue fresh so orphan calls aren't missed): https://github.com/AaronZandman/Companion/releases/latest/download/TeamQueue.apk
 
             Signing certificate SHA-256: ${{ steps.sig.outputs.fp }}
           files: |
@@ -101,6 +103,7 @@ jobs:
             VanDash.apk
             NextStop.apk
             MpgBridge.apk
+            TeamQueue.apk
           make_latest: true
 
       - name: Save the build log for review (only if the build failed)
