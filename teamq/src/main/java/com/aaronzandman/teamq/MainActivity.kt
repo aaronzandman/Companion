@@ -126,6 +126,12 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun getPath(): String = savedPath
         @JavascriptInterface fun autoPull() = runOnUiThread { pull() }
+        @JavascriptInterface fun getMine(): String = prefs().getString("mine", "{}") ?: "{}"
+        @JavascriptInterface fun saveMine(json: String) = runOnUiThread {
+            prefs().edit().putString("mine", if (json.isBlank()) "{}" else json).apply()
+            val n = Regex("\"CLT_|\"[A-Z]{3}_").findAll(json).count()
+            Toast.makeText(this@MainActivity, if (n > 0) "Saved $n of your work centers." else "Cleared your work centers.", Toast.LENGTH_SHORT).show()
+        }
         @JavascriptInterface fun copy(text: String) = runOnUiThread {
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Team Queue", text))
             Toast.makeText(this@MainActivity, "Copied.", Toast.LENGTH_SHORT).show()
@@ -304,15 +310,17 @@ class MainActivity : Activity() {
 <div class="bar"><b>Team Queue</b> <span id="count" class="hint" style="color:#d7efe4"></span></div>
 <div class="wrap">
  <div id="wcs"></div>
- <div style="margin-top:6px"><span class="chip" onclick="pick('mine')">My centers</span><span class="chip" onclick="pick('all')">All centers</span><span class="chip" onclick="pick('none')">Clear</span></div>
+ <div style="margin-top:6px"><span class="chip" onclick="pick('all')">All centers</span><span class="chip" onclick="pick('mine')">My centers</span><span class="chip" onclick="pick('none')">Clear</span><span class="chip" onclick="saveMine()">★ Save shown as mine</span></div>
  <div id="stats" style="margin-top:8px"></div>
+ <div style="margin-top:8px"><span class="chip on" id="vList" onclick="setView('list')">List</span><span class="chip" id="vTech" onclick="setView('tech')">By technician</span></div>
  <input id="q" placeholder="Search store, order #, text…" oninput="render()">
  <div id="list"></div>
  <div><button class="sec" onclick="Cap.openSap()">Back to SAP</button><button class="sec" onclick="shareRaw()">Share raw JSON</button><button onclick="copyList()">Copy filtered</button></div>
  <div class="hint" id="src" style="margin-top:8px"></div>
 </div>
 <script>
-var ORDERS=[], WC={}, SEL={}, ST={}, STSEL={}, MINE={"CLT_20E":1,"CLT_20F":1}, srcNote="";
+var ORDERS=[], WC={}, SEL={}, ST={}, STSEL={}, MINE={}, srcNote="";
+try{ MINE=JSON.parse(Cap.getMine()||"{}")||{}; }catch(e){ MINE={}; }
 function gid(x){return document.getElementById(x);}
 // Orders arrive either as a plain OData JSON body OR inside a multipart batch response. This pulls the
 // OrderSet records out of both: brace-match each {"d":...} blob and read its results.
@@ -345,13 +353,14 @@ function load(){
   // Discover every work center / district present and show them ALL by default, so a newly added
   // district appears on its own and its calls are visible without tapping anything.
   ORDERS.forEach(function(o){ var w=o.WorkCenter||"?"; WC[w]=(WC[w]||0)+1; var s=(o.StatusText||"?").trim()||"?"; ST[s]=(ST[s]||0)+1; });
-  // Default to YOUR centers if any are present (that's your actionable orphan list), else show all.
-  var hasMine=Object.keys(WC).some(function(w){ return MINE[w]; });
-  Object.keys(WC).forEach(function(w){ if(!hasMine || MINE[w]) SEL[w]=1; });
+  // Auto-populate EVERY district found and show them all by default, wherever you are in the company — any
+  // new district appears on its own and ON. "My centers" is whatever you've saved, not a hardcoded guess.
+  Object.keys(WC).forEach(function(w){ SEL[w]=1; });
   Object.keys(ST).forEach(function(s){ STSEL[s]=1; });
-  var pages=(all.pages||[]).length, newWc=Object.keys(WC).filter(function(w){ return !MINE[w] && w!=="?"; });
+  var pages=(all.pages||[]).length;
+  var mineCount=ORDERS.filter(function(o){return MINE[o.WorkCenter];}).length;
   var tried=(all.tried||[]).join("  ");
-  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" team-queue orders across "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" feed page"+(pages>1?"s":"")+")"):"")+". In your centers: "+ORDERS.filter(function(o){return MINE[o.WorkCenter];}).length+(newWc.length?(". Also present: "+newWc.join(", ")):"")) : ("No order records yet. In SAP open Field Service, then the Team Queue tab so the list loads — THEN tap Pull. (Tried: "+tried+")");
+  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" team-queue orders across "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" feed page"+(pages>1?"s":"")+")"):"")+(Object.keys(MINE).length?(". In your saved centers: "+mineCount):". Tap your centers, then ★ Save shown as mine.")) : ("No order records yet. In SAP open Field Service, then the Team Queue tab so the list loads — THEN tap Pull. (Tried: "+tried+")");
   renderChips(); renderStatus(); render();
   gid("src").textContent = srcNote + (all.page?("  ·  "+all.page):"");
 }
@@ -378,6 +387,11 @@ function pick(mode){
   else if(mode==="mine") Object.keys(WC).forEach(function(w){ if(MINE[w]) SEL[w]=1; });
   renderChips(); render();
 }
+function saveMine(){
+  MINE={}; Object.keys(SEL).forEach(function(w){ MINE[w]=1; });
+  try{ Cap.saveMine(JSON.stringify(MINE)); }catch(e){}
+  renderChips(); render();
+}
 function match(o){
   if(!SEL[o.WorkCenter||"?"]) return false;
   if(!STSEL[(o.StatusText||"?").trim()||"?"]) return false;
@@ -393,9 +407,22 @@ function row(o){
     '<div class="m">'+esc(o.StoreId||"")+' '+esc(o.CustomerName||"")+' · #'+esc(o.OrderId||"")+'</div>'+
     '<div class="m">'+esc(o.StatusText||"")+' · '+esc(o.PriorityText||"")+(due?(' · due '+due):'')+'</div></div>';
 }
+var view='list';
+function setView(v){ view=v; gid('vList').className='chip'+(v==='list'?' on':''); gid('vTech').className='chip'+(v==='tech'?' on':''); render(); }
+function techOf(o){ return (o.ServiceTech&&(''+o.ServiceTech).trim()) || '— Team queue (unassigned)'; }
+function renderTech(f){
+  if(!f.length) return '<div class="hint" style="margin-top:10px">Nothing matches.</div>';
+  var g={}; f.forEach(function(o){ var k=techOf(o); (g[k]=g[k]||[]).push(o); });
+  var keys=Object.keys(g).sort(function(a,b){ return g[b].length-g[a].length; });
+  return '<div class="hint" style="margin-top:6px">'+keys.length+' technician group'+(keys.length>1?'s':'')+' in view:</div>'+keys.map(function(k){
+    return '<div class="o"><div class="t">'+esc(k)+'<span class="tag wc">'+g[k].length+'</span></div>'+
+      g[k].map(function(o){ return '<div class="m">#'+esc(o.OrderId||'')+' · '+esc(o.StoreId||'')+' '+esc(o.CustomerName||'')+' · '+esc(o.WorkCenter||'')+' · '+esc(o.StatusText||'')+'</div>'; }).join('')+'</div>';
+  }).join('');
+}
 function render(){
   var f=ORDERS.filter(match);
   gid("count").textContent = f.length+" of "+ORDERS.length+" shown";
+  if(view==='tech'){ gid("list").innerHTML = renderTech(f); return; }
   gid("list").innerHTML = f.length? f.map(row).join("") : '<div class="hint" style="margin-top:10px">Nothing matches. Tap more work centers or statuses, or clear the search.</div>';
 }
 function copyList(){
