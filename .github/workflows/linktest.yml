@@ -47,6 +47,30 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: debug, path: linktest-debug.apk, retention-days: 1 }
 
+  # Runs only when the commit message contains [publish].
+  # Always a pre-release and never "latest": Companion, Next Stop and MPG Bridge update from the latest release.
+  publish:
+    needs: build
+    if: contains(github.event.head_commit.message, '[publish]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: VanLinkTest }
+      - run: |
+          sha256sum VanLinkTest.apk
+          before=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          if gh release view linktest >/dev/null 2>&1; then gh release upload linktest VanLinkTest.apk --clobber
+          else gh release create linktest VanLinkTest.apk --prerelease --latest=false --target "$GITHUB_SHA" --title "Van Link Test" \
+            --notes "Test app: finds the best way to read a Ford Transit's odometer through an OBD adapter. It only reads and never changes anything in the van. Separate from Companion."
+          fi
+          after=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          echo "latest release before: $before, after: $after"; test "$before" = "$after"
+
   screens:
     needs: build
     runs-on: ubuntu-latest
