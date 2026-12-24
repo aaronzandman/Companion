@@ -73,7 +73,15 @@
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" />
 
-        <activity android:name=".SapActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".SapActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
+            <!-- Route Planner (and any page) can open the SAP import directly: companion://sap-import -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="companion" android:host="sap-import" />
+            </intent-filter>
+        </activity>
         <receiver
             android:name=".SmsReceiver"
             android:exported="true"
