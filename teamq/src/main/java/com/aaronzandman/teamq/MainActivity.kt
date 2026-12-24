@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         if (!recording) {
             recording = true
             recBtn.text = "■ Stop & save"; recBtn.setTextColor(red)
-            web.evaluateJavascript("window.__TAPS=[];try{sessionStorage.setItem('capTaps','[]')}catch(e){}", null)
+            web.evaluateJavascript("window.__TAPS=[];try{sessionStorage.setItem('capTAPS','[]')}catch(e){}", null)
             title.text = "Recording — tap through PTS Service Tech → Field Service → Team Queue"
         } else {
             recording = false
@@ -157,36 +157,52 @@ class MainActivity : Activity() {
         // snapshot at each tap. All persisted to sessionStorage so they survive SPA reloads. This is the record
         // of exactly how you get to the team queue — the data to automate those steps and document the source.
         private const val INTERCEPTOR = """
-(function(){ if(window.__capInit) return; window.__capInit=1;
+(function(){
+  var TOP=window;
+  // The classic Fiori launchpad loads each app (Field Service, its Team Queue tab, the ServiceOrderSet call)
+  // inside an IFRAME. So install the capture into the top window AND every same-origin iframe, now and as new
+  // ones appear, all writing to ONE shared set of buffers on the top window.
+  if(TOP.__capBoot){ try{ TOP.__capSweep&&TOP.__capSweep(); }catch(e){} return; }
+  TOP.__capBoot=1;
   function ld(k,d){ try{ return JSON.parse(sessionStorage.getItem(k))||d; }catch(e){ return d; } }
   function sv(k,v,n){ try{ sessionStorage.setItem(k,JSON.stringify(v.slice(-n))); }catch(e){} }
-  window.__CAP=ld('capCAP',[]); window.__NET=ld('capNET',[]); window.__TAPS=ld('capTAPS',[]); window.__SRC=ld('capSRC',[]);
+  TOP.__CAP=ld('capCAP',[]); TOP.__NET=ld('capNET',[]); TOP.__TAPS=ld('capTAPS',[]); TOP.__SRC=ld('capSRC',[]);
   function keep(u){ return /odata|ZPMFS|ServiceOrder|TECHNICIAN/i.test(String(u||"")); }
-  function net(r){ try{ r.t=Date.now(); r.hash=location.hash; window.__NET.push(r); if(window.__NET.length>400) window.__NET.shift(); sv('capNET',window.__NET,400); }catch(e){} }
-  function addBody(u,s,b){ try{ window.__CAP.push({url:String(u),status:s,body:String(b||"").slice(0,400000)}); if(window.__CAP.length>60) window.__CAP.shift(); sv('capCAP',window.__CAP,60); }catch(e){} }
-  var of=window.fetch;
-  if(of) window.fetch=function(){ var u=(arguments[0]&&arguments[0].url)||arguments[0]; var m=(arguments[1]&&arguments[1].method)||(arguments[0]&&arguments[0].method)||'GET'; var t0=Date.now();
-    return of.apply(this,arguments).then(function(r){ net({type:'fetch',method:m,url:String(u),status:r.status,ms:Date.now()-t0}); if(keep(u)){ r.clone().text().then(function(t){ addBody(u,r.status,t); }).catch(function(){}); } return r; },
-      function(e){ net({type:'fetch',method:m,url:String(u),error:String(e),ms:Date.now()-t0}); throw e; }); };
-  var ox=XMLHttpRequest.prototype.open, os=XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open=function(m,u){ this.__u=u; this.__m=m; return ox.apply(this,arguments); };
-  XMLHttpRequest.prototype.send=function(){ var x=this,t0=Date.now();
-    x.addEventListener('load',function(){ net({type:'xhr',method:x.__m,url:String(x.__u),status:x.status,ms:Date.now()-t0}); if(keep(x.__u)) addBody(x.__u,x.status,x.responseText); });
-    x.addEventListener('error',function(){ net({type:'xhr',method:x.__m,url:String(x.__u),error:'error',ms:Date.now()-t0}); });
-    return os.apply(this,arguments); };
-  net({type:'load',url:location.href,title:document.title});
-  window.addEventListener('hashchange',function(){ net({type:'nav',url:location.href,title:document.title}); });
-  try{ var ps=history.pushState; history.pushState=function(){ var r=ps.apply(this,arguments); net({type:'push',url:location.href}); return r; }; }catch(e){}
-  function snap(reason){ try{ var h=document.documentElement.outerHTML||''; window.__SRC.push({t:Date.now(),reason:reason,hash:location.hash,url:location.href,title:document.title,html:h.slice(0,150000)}); if(window.__SRC.length>8) window.__SRC.shift(); sv('capSRC',window.__SRC,8); }catch(e){} }
-  document.addEventListener('click',function(e){
-    var el=e.target, hit=(el&&el.closest)?el.closest('a,button,[role=button],[role=tab],[role=link],[role=listitem],li,.sapMBtn,.sapMITBItem,.sapMObjLItem,.sapUshellTile,.sapMGT,.sapMGTileContent'):null; hit=hit||el; if(!hit) return;
-    var text=((hit.innerText||hit.textContent||'')+'').trim().slice(0,80);
-    var cls=(hit.className&&hit.className.baseVal===undefined)?(''+hit.className):'';
-    window.__TAPS.push({t:Date.now(),hash:location.hash,url:location.href,text:text,aria:(hit.getAttribute&&hit.getAttribute('aria-label'))||'',role:(hit.getAttribute&&hit.getAttribute('role'))||'',id:hit.id||'',cls:cls.slice(0,160)});
-    if(window.__TAPS.length>80) window.__TAPS.shift(); sv('capTAPS',window.__TAPS,80);
-    setTimeout(function(){ snap('after-tap:'+text.slice(0,40)); },1200);
-  },true);
-  snap('init');
+  function net(r){ try{ r.t=Date.now(); TOP.__NET.push(r); if(TOP.__NET.length>500) TOP.__NET.shift(); sv('capNET',TOP.__NET,500); }catch(e){} }
+  function addBody(u,s,b){ try{ TOP.__CAP.push({url:String(u),status:s,body:String(b||"").slice(0,400000)}); if(TOP.__CAP.length>60) TOP.__CAP.shift(); sv('capCAP',TOP.__CAP,60); }catch(e){} }
+  function href(w){ try{ return w.location.href; }catch(e){ return "?"; } }
+  function snap(win,doc,reason){ try{ var h=doc.documentElement.outerHTML||''; TOP.__SRC.push({t:Date.now(),reason:reason,url:href(win),title:doc.title,html:h.slice(0,150000)}); if(TOP.__SRC.length>10) TOP.__SRC.shift(); sv('capSRC',TOP.__SRC,10); }catch(e){} }
+  function install(win,doc){
+    try{ if(!win||!doc||win.__capIn) return; win.__capIn=1; }catch(e){ return; } // cross-origin access throws -> skip
+    try{ var of=win.fetch; if(of) win.fetch=function(){ var u=(arguments[0]&&arguments[0].url)||arguments[0]; var m=(arguments[1]&&arguments[1].method)||(arguments[0]&&arguments[0].method)||'GET'; var t0=Date.now();
+      return of.apply(this,arguments).then(function(r){ net({frame:href(win),type:'fetch',method:m,url:String(u),status:r.status,ms:Date.now()-t0}); if(keep(u)){ r.clone().text().then(function(t){ addBody(u,r.status,t); }).catch(function(){}); } return r; },
+        function(e){ net({frame:href(win),type:'fetch',method:m,url:String(u),error:String(e),ms:Date.now()-t0}); throw e; }); }; }catch(e){}
+    try{ var XP=win.XMLHttpRequest&&win.XMLHttpRequest.prototype; if(XP&&!XP.__capX){ XP.__capX=1; var ox=XP.open, os=XP.send;
+      XP.open=function(m,u){ this.__u=u; this.__m=m; return ox.apply(this,arguments); };
+      XP.send=function(){ var x=this,t0=Date.now();
+        x.addEventListener('load',function(){ net({frame:href(win),type:'xhr',method:x.__m,url:String(x.__u),status:x.status,ms:Date.now()-t0}); if(keep(x.__u)) addBody(x.__u,x.status,x.responseText); });
+        x.addEventListener('error',function(){ net({frame:href(win),type:'xhr',method:x.__m,url:String(x.__u),error:'error',ms:Date.now()-t0}); });
+        return os.apply(this,arguments); }; } }catch(e){}
+    try{ win.addEventListener('hashchange',function(){ net({frame:href(win),type:'nav',url:href(win)}); }); }catch(e){}
+    try{ var ps=win.history.pushState; win.history.pushState=function(){ var r=ps.apply(this,arguments); net({frame:href(win),type:'push',url:href(win)}); return r; }; }catch(e){}
+    try{ doc.addEventListener('click',function(e){
+      var el=e.target, hit=(el&&el.closest)?el.closest('a,button,[role=button],[role=tab],[role=link],[role=listitem],li,.sapMBtn,.sapMITBItem,.sapMObjLItem,.sapUshellTile,.sapMGT,.sapMGTileContent'):null; hit=hit||el; if(!hit) return;
+      var text=((hit.innerText||hit.textContent||'')+'').trim().slice(0,80);
+      var cls=(hit.className&&hit.className.baseVal===undefined)?(''+hit.className):'';
+      TOP.__TAPS.push({t:Date.now(),frame:href(win),text:text,aria:(hit.getAttribute&&hit.getAttribute('aria-label'))||'',role:(hit.getAttribute&&hit.getAttribute('role'))||'',id:hit.id||'',cls:cls.slice(0,160)});
+      if(TOP.__TAPS.length>80) TOP.__TAPS.shift(); sv('capTAPS',TOP.__TAPS,80);
+      setTimeout(function(){ snap(win,doc,'after-tap:'+text.slice(0,40)); },1200);
+    },true); }catch(e){}
+    net({frame:href(win),type:'install'});
+    snap(win,doc,'install');
+  }
+  function frames(doc,depth){ if(!doc||depth>4) return;
+    var fr; try{ fr=doc.querySelectorAll('iframe,frame'); }catch(e){ return; }
+    for(var i=0;i<fr.length;i++){ (function(f){ try{ var w=f.contentWindow, d=f.contentDocument||(w&&w.document); if(w&&d){ install(w,d); frames(d,depth+1); } }catch(e){} })(fr[i]); }
+  }
+  function sweep(){ try{ install(TOP,document); }catch(e){} try{ frames(document,0); }catch(e){} }
+  TOP.__capSweep=sweep;
+  sweep(); setInterval(sweep,1500);
 })();
 """
 
@@ -195,19 +211,28 @@ class MainActivity : Activity() {
         private const val PULL = """
 (function(){
   var base=location.origin;
-  var first=base+"/sap/opu/odata/sap/ZPMFS_TECHNICIAN_SRV/ServiceOrderSet?%24format=json&%24top=5000";
-  var pages=[], cap=25;
-  function finish(){ try{ Cap.result(JSON.stringify({pages:pages,captures:window.__CAP||[],net:window.__NET||[],taps:window.__TAPS||[],src:window.__SRC||[],page:location.href})); }catch(e){} }
+  var CAP=window.__CAP||[], NET=window.__NET||[];
+  // Learn the REAL entity URL from what the app actually called (captured in any frame), so we re-pull the true
+  // endpoint fresh with a big page instead of only guessing. Fall back to the known guess.
+  var seen=[];
+  CAP.concat(NET).forEach(function(r){ var u=String(r.url||''); if(/ServiceOrder|ZPMFS.*Set|\/.*Set\b/i.test(u) && /odata/i.test(u)) seen.push(u.split('?')[0]); });
+  var urls=[]; seen.forEach(function(u){ if(urls.indexOf(u)<0) urls.push(u); });
+  urls.push(base+"/sap/opu/odata/sap/ZPMFS_TECHNICIAN_SRV/ServiceOrderSet");
+  var pages=[], cap=25, ui=0;
+  function finish(){ try{ Cap.result(JSON.stringify({pages:pages,captures:CAP,net:NET,taps:window.__TAPS||[],src:window.__SRC||[],tried:urls,page:location.href})); }catch(e){} }
+  function sep(u){ return u.indexOf('?')<0 ? '?' : '&'; }
   function go(url,n){
     fetch(url,{headers:{Accept:"application/json"},credentials:"include"})
       .then(function(r){ return r.text().then(function(t){
         pages.push({url:r.url,status:r.status,body:t.slice(0,800000)});
-        var nx=null; try{ var d=JSON.parse(t); nx=d&&d.d&&d.d.__next; }catch(e){}
-        if(nx&&n<cap){ if(String(nx).indexOf("http")!==0) nx=base+(String(nx).charAt(0)==="/"?"":"/")+nx; go(nx,n+1); } else finish();
+        var ok=false,nx=null; try{ var d=JSON.parse(t); ok=d&&d.d&&(d.d.results||d.d.__next); nx=d&&d.d&&d.d.__next; }catch(e){}
+        if(nx&&n<cap){ if(String(nx).indexOf("http")!==0) nx=base+(String(nx).charAt(0)==="/"?"":"/")+nx; go(nx,n+1); return; }
+        if(!ok && ui<urls.length-1){ ui++; go(urls[ui]+sep(urls[ui])+"%24format=json&%24top=5000",0); return; }
+        finish();
       }); })
-      .catch(function(e){ pages.push({error:String(e)}); finish(); });
+      .catch(function(e){ pages.push({url:url,error:String(e)}); if(ui<urls.length-1){ ui++; go(urls[ui]+sep(urls[ui])+"%24format=json&%24top=5000",0); } else finish(); });
   }
-  go(first,0);
+  go(urls[0]+sep(urls[0])+"%24format=json&%24top=5000",0);
 })();
 """
 
@@ -219,14 +244,21 @@ class MainActivity : Activity() {
   path=(path||[]).filter(function(s){ return s&&s.text&&(''+s.text).trim(); });
   if(!path.length){ Cap.toast('No saved path yet — tap Record path, walk to the team queue, then Stop & save.'); return; }
   function fire(el){ ['pointerover','pointerdown','mousedown','mouseup','click'].forEach(function(t){ try{ el.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window})); }catch(e){} }); try{ el.click(); }catch(e){} }
+  var SEL='a,button,[role=button],[role=tab],[role=link],[role=listitem],li,.sapMBtn,.sapMITBItem,.sapMObjLItem,.sapUshellTile,.sapMGT,.sapMGTileContent,span,div';
+  function docs(d,depth,out){ if(!d||depth>4) return; out.push(d);
+    var fr; try{ fr=d.querySelectorAll('iframe,frame'); }catch(e){ return; }
+    for(var i=0;i<fr.length;i++){ try{ var cd=fr[i].contentDocument||(fr[i].contentWindow&&fr[i].contentWindow.document); if(cd) docs(cd,depth+1,out); }catch(e){} }
+  }
   function find(T){
     var base=(''+T).replace(/[.\u2026\s]+${'$'}/,'').trim(); if(!base) return null;
-    var nodes=document.querySelectorAll('a,button,[role=button],[role=tab],[role=link],[role=listitem],li,.sapMBtn,.sapMITBItem,.sapMObjLItem,.sapUshellTile,.sapMGT,.sapMGTileContent,span,div');
+    var ds=[]; docs(document,0,ds);
     var best=null,bestN=1e9;
-    for(var i=0;i<nodes.length;i++){ var n=nodes[i]; if(n.offsetParent===null && n.getClientRects().length===0) continue;
-      var tx=((n.innerText||n.textContent||'')+'').trim(); if(!tx) continue;
-      if(tx===(''+T).trim() || tx.indexOf(base)===0 || base.indexOf(tx)===0){
-        var cnt=n.getElementsByTagName('*').length; if(cnt<bestN){ bestN=cnt; best=n; }
+    for(var k=0;k<ds.length;k++){ var nodes; try{ nodes=ds[k].querySelectorAll(SEL); }catch(e){ continue; }
+      for(var i=0;i<nodes.length;i++){ var n=nodes[i]; try{ if(n.offsetParent===null && n.getClientRects().length===0) continue; }catch(e){}
+        var tx=((n.innerText||n.textContent||'')+'').trim(); if(!tx) continue;
+        if(tx===(''+T).trim() || tx.indexOf(base)===0 || base.indexOf(tx)===0){
+          var cnt=n.getElementsByTagName('*').length; if(cnt<bestN){ bestN=cnt; best=n; }
+        }
       }
     }
     return best;
@@ -296,7 +328,8 @@ function load(){
   ORDERS.forEach(function(o){ var w=o.WorkCenter||"?"; WC[w]=(WC[w]||0)+1; });
   Object.keys(WC).forEach(function(w){ SEL[w]=1; });
   var pages=(all.pages||[]).length, newWc=Object.keys(WC).filter(function(w){ return !MINE[w] && w!=="?"; });
-  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" orders across "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" feed page"+(pages>1?"s":"")+")"):"")+". Unassigned: "+ORDERS.filter(isUn).length+(newWc.length?(". Other-than-yours: "+newWc.join(", ")):"")) : "No ServiceOrderSet records found in the capture. Open SAP, let the team queue load, then Pull again.";
+  var tried=(all.tried||[]).join("  ");
+  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" orders across "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" feed page"+(pages>1?"s":"")+")"):"")+". Unassigned: "+ORDERS.filter(isUn).length+(newWc.length?(". Other-than-yours: "+newWc.join(", ")):"")) : ("No order records yet. In SAP open Field Service, then the Team Queue tab so the list loads — THEN tap Pull. (Tried: "+tried+")");
   renderChips(); render();
   gid("src").textContent = srcNote + (all.page?("  ·  "+all.page):"");
 }
