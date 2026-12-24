@@ -181,6 +181,7 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
       <h2>SAP call list</h2>
       <div class="hint" id="sapTopHint">Pull your current calls straight from SAP. Sign in once; it opens your team call list and imports automatically.</div>
       <button class="btn" id="sapTopOpen" style="margin-top:8px">📋 Pull from SAP</button>
+      <button class="btn sec" id="sapToPlanner" style="margin-top:6px">➜ Send calls to Route Planner</button>
     </div>
     <div class="card">
       <h2>Dispatch texts</h2>
@@ -1299,6 +1300,7 @@ $("sapPathSave").onclick=()=>{ const p=$("sapAutoPath").value.split("\n").map(s=
 $("sapPathReset").onclick=()=>{ A.setSetting("sapAutoPath",""); toast("Reset to default steps."); refresh(); };
 $("sapOpen").onclick=()=>{ track("sap-open"); A.openSap(); };
 $("sapTopOpen").onclick=()=>{ track("sap-open-top"); A.openSap(); };
+$("sapToPlanner").onclick=()=>{ track("sap-to-planner"); A.sapToPlanner(); };
 $("sapAutoSms").onchange=e=>{ A.setSetting("sapAutoSms",e.target.checked?"1":"0"); refresh(); };
 $("vanHold").onchange=e=>{ A.setSetting("vanHold",e.target.checked?"1":"0"); track(e.target.checked?"van-hold-on":"van-hold-off"); if(e.target.checked) toast("Companion will connect to the vLinker when your van checks in."); refresh(); };
 function renderDiag(){ const st=S.settings||{}, on=!!st.diagRec;

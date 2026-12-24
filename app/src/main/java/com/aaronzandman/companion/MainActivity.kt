@@ -787,6 +787,13 @@ class MainActivity : Activity() {
         /** Opens the SAP import screen. */
         @JavascriptInterface fun openSap() = runOnUiThread { startActivity(Intent(this@MainActivity, SapActivity::class.java)) }
 
+        /** Sends the current imported calls (SAP + texts) to Route Planner, replacing its list. No re-pull. */
+        @JavascriptInterface fun sapToPlanner() = runOnUiThread {
+            val link = DispatchParser.overrideLink(this@MainActivity)
+            if (link == null) Toast.makeText(this@MainActivity, "No calls to send yet — pull from SAP first.", Toast.LENGTH_SHORT).show()
+            else openUrl(link)
+        }
+
         @JavascriptInterface fun exportCalls(to: String): Int {
             val addr = to.trim(); if (!EMAIL.matches(addr)) return -1
             val all = Store.dispatches(this@MainActivity); val h = JSONArray(); var first = Long.MAX_VALUE; var last = 0L
