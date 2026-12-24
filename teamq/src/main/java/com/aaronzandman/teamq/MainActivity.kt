@@ -120,15 +120,24 @@ class MainActivity : Activity() {
 })();
 """
 
-        // Try the feed directly (URL-encoded %24 avoids Kotlin template issues), and also return whatever the page captured.
+        // Pull the WHOLE feed: no server filter, follow OData __next paging to the end (nothing capped),
+        // and also return whatever the page itself captured. URL-encoded %24 avoids Kotlin template issues.
         private const val PULL = """
 (function(){
   var base=location.origin;
-  var url=base+"/sap/opu/odata/sap/ZPMFS_TECHNICIAN_SRV/ServiceOrderSet?%24format=json&%24top=1000";
-  function done(direct){ try{ Cap.result(JSON.stringify({direct:direct,captures:window.__CAP||[],page:location.href})); }catch(e){} }
-  fetch(url,{headers:{Accept:"application/json"},credentials:"include"})
-    .then(function(r){ return r.text().then(function(t){ done({url:r.url,status:r.status,body:t.slice(0,600000)}); }); })
-    .catch(function(e){ done({error:String(e)}); });
+  var first=base+"/sap/opu/odata/sap/ZPMFS_TECHNICIAN_SRV/ServiceOrderSet?%24format=json&%24top=5000";
+  var pages=[], cap=25;
+  function finish(){ try{ Cap.result(JSON.stringify({pages:pages,captures:window.__CAP||[],page:location.href})); }catch(e){} }
+  function go(url,n){
+    fetch(url,{headers:{Accept:"application/json"},credentials:"include"})
+      .then(function(r){ return r.text().then(function(t){
+        pages.push({url:r.url,status:r.status,body:t.slice(0,800000)});
+        var nx=null; try{ var d=JSON.parse(t); nx=d&&d.d&&d.d.__next; }catch(e){}
+        if(nx&&n<cap){ if(String(nx).indexOf("http")!==0) nx=base+(String(nx).charAt(0)==="/"?"":"/")+nx; go(nx,n+1); } else finish();
+      }); })
+      .catch(function(e){ pages.push({error:String(e)}); finish(); });
+  }
+  go(first,0);
 })();
 """
 
@@ -154,18 +163,21 @@ class MainActivity : Activity() {
 <div class="bar"><b>Team Queue</b> <span id="count" class="hint" style="color:#d7efe4"></span></div>
 <div class="wrap">
  <div id="wcs"></div>
- <div style="margin-top:4px"><span class="chip on" id="aAll" onclick="setA('all')">All</span><span class="chip" id="aUn" onclick="setA('un')">Unassigned only</span></div>
+ <div style="margin-top:6px"><span class="chip" onclick="pick('mine')">My centers</span><span class="chip" onclick="pick('all')">All centers</span><span class="chip" onclick="pick('none')">Clear</span></div>
+ <div style="margin-top:8px"><span class="chip on" id="aAll" onclick="setA('all')">All</span><span class="chip" id="aUn" onclick="setA('un')">Unassigned only</span></div>
  <input id="q" placeholder="Search store, order #, text…" oninput="render()">
  <div id="list"></div>
  <div><button class="sec" onclick="Cap.openSap()">Back to SAP</button><button class="sec" onclick="shareRaw()">Share raw JSON</button><button onclick="copyList()">Copy filtered</button></div>
  <div class="hint" id="src" style="margin-top:8px"></div>
 </div>
 <script>
-var ORDERS=[], WC={}, MYWC={"CLT_20E":1,"CLT_20F":1}, assign="all", srcNote="";
+var ORDERS=[], WC={}, SEL={}, MINE={"CLT_20E":1,"CLT_20F":1}, assign="all", srcNote="";
 function gid(x){return document.getElementById(x);}
 function load(){
   var all; try{ all=JSON.parse(Cap.data()); }catch(e){ gid("src").textContent="No data."; return; }
-  var bodies=[]; if(all.direct&&all.direct.body) bodies.push({src:"direct feed",b:all.direct.body});
+  var bodies=[];
+  (all.pages||[]).forEach(function(p,i){ if(p.body) bodies.push({src:"feed page "+(i+1),b:p.body}); });
+  if(all.direct&&all.direct.body) bodies.push({src:"direct feed",b:all.direct.body});
   (all.captures||[]).forEach(function(c){ if(c.body) bodies.push({src:"captured "+c.url,b:c.body}); });
   var seen={}, used="";
   bodies.forEach(function(x){ var d; try{ d=JSON.parse(x.b); }catch(e){ return; }
@@ -174,23 +186,33 @@ function load(){
     var n=0; arr.forEach(function(o){ if(o&&o.OrderId&&!seen[o.OrderId]){ seen[o.OrderId]=1; ORDERS.push(o); n++; } });
     if(n>0&&!used) used=x.src;
   });
+  // Discover every work center / district present and show them ALL by default, so a newly added
+  // district appears on its own and its calls are visible without tapping anything.
   ORDERS.forEach(function(o){ var w=o.WorkCenter||"?"; WC[w]=(WC[w]||0)+1; });
-  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" orders from "+used+". Unassigned: "+ORDERS.filter(isUn).length) : "No ServiceOrderSet records found in the capture. Open SAP, let the team queue load, then Pull again.";
+  Object.keys(WC).forEach(function(w){ SEL[w]=1; });
+  var pages=(all.pages||[]).length, newWc=Object.keys(WC).filter(function(w){ return !MINE[w] && w!=="?"; });
+  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" orders across "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" feed page"+(pages>1?"s":"")+")"):"")+". Unassigned: "+ORDERS.filter(isUn).length+(newWc.length?(". Other-than-yours: "+newWc.join(", ")):"")) : "No ServiceOrderSet records found in the capture. Open SAP, let the team queue load, then Pull again.";
   renderChips(); render();
   gid("src").textContent = srcNote + (all.page?("  ·  "+all.page):"");
 }
 function isUn(o){ return !(o.ServiceTech&&String(o.ServiceTech).trim()); }
 function renderChips(){
   var keys=Object.keys(WC).sort();
-  gid("wcs").innerHTML = '<div class="hint">Work centers (tap to show):</div>'+keys.map(function(w){
-    var on=MYWC[w]?" on":""; return '<span class="chip'+on+'" onclick="toggleWc(this,\''+w+'\')">'+w+' ('+WC[w]+')</span>';
-  }).join("")+'<span class="chip" onclick="allWc(this)">All centers</span>';
+  gid("wcs").innerHTML = '<div class="hint">Work centers found (all shown; tap to narrow). ★ = yours:</div>'+keys.map(function(w){
+    var on=SEL[w]?" on":""; var star=MINE[w]?"★ ":"";
+    return '<span class="chip'+on+'" onclick="toggleWc(this,\''+w+'\')">'+star+esc(w)+' ('+WC[w]+')</span>';
+  }).join("");
 }
-function toggleWc(el,w){ if(MYWC[w]) delete MYWC[w]; else MYWC[w]=1; el.className="chip"+(MYWC[w]?" on":""); render(); }
-function allWc(){ Object.keys(WC).forEach(function(w){ MYWC[w]=1; }); renderChips(); render(); }
+function toggleWc(el,w){ if(SEL[w]) delete SEL[w]; else SEL[w]=1; el.className="chip"+(SEL[w]?" on":""); render(); }
+function pick(mode){
+  SEL={};
+  if(mode==="all") Object.keys(WC).forEach(function(w){ SEL[w]=1; });
+  else if(mode==="mine") Object.keys(WC).forEach(function(w){ if(MINE[w]) SEL[w]=1; });
+  renderChips(); render();
+}
 function setA(a){ assign=a; gid("aAll").className="chip"+(a==="all"?" on":""); gid("aUn").className="chip"+(a==="un"?" on":""); render(); }
 function match(o){
-  if(Object.keys(MYWC).length && !MYWC[o.WorkCenter]) return false;
+  if(!SEL[o.WorkCenter||"?"]) return false;
   if(assign==="un" && !isUn(o)) return false;
   var q=(gid("q").value||"").toLowerCase(); if(!q) return true;
   return [o.OrderId,o.StoreId,o.CustomerName,o.OrderText,o.ServiceTech,o.WorkCenter].join(" ").toLowerCase().indexOf(q)>=0;
