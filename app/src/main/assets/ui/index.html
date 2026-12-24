@@ -310,6 +310,7 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
       <label class="set"><span><b>Driving = connected to this device</b><br><span class="hint">Connected = driving, disconnected = stopped. GPS only places stops and measures miles.</span></span><input type="checkbox" class="sw" id="autoBtDrive"></label>
       <label class="set"><span><b>End my day when I get home</b><br><span class="hint">Ends the day at home, then offers the email and MPG trips. Heading out again continues the same day.</span></span><input type="checkbox" class="sw" id="autoEnd"></label>
       <div class="hint" id="autoEndHint"></div>
+      <label class="set"><span><b>Open time tracking at my first store</b><br><span class="hint">When you leave home and reach your first Publix, Companion opens the Publix weekly timesheet so you can clock in — once a day. It's also noted in your time-log email.</span></span><input type="checkbox" class="sw" id="autoClockIn"></label>
       <label class="set"><span><b>Keep Companion on, including after a restart</b><br><span class="hint">Starts with the phone, ready for texts, the van's Bluetooth and updates. Shows a small notification; no GPS.</span></span><input type="checkbox" class="sw" id="standby"></label>
       <label class="set"><span><b>Pick my day back up after a restart</b><br><span class="hint">A running day carries on after a restart or an update.</span></span><input type="checkbox" class="sw" id="autoBoot"></label>
     </div>
@@ -923,6 +924,8 @@ function dayText(segs,title,live){
   let t=`Time log – ${title}\nWork ${fh(ps.WORK)} hrs · Personal ${fh(ps.PERSONAL)} hrs\n`;
   if(ps.anyMi) t+=`Work miles ${fmtMi(ps.WORKmi)} · Personal miles ${fmtMi(ps.PERSONALmi)}${ps.gps?" (≈ some by GPS)":""}\n`;
   t+=`Driving ${fh(tot.DRIVE)} hrs · At stores ${fh(tot.STORE)} hrs · Other stops ${fh(tot.STOP)} hrs\n`;
+  // Clock-in at the first store of this day (when Companion opened time tracking).
+  try{ const ci=(S.clockIns||{})[dayKey(segs[0]&&segs[0].start||Date.now())]; if(ci&&ci.t) t+=`Clocked in ${tm(ci.t)} at #${ci.store}${ci.city?" "+ci.city:""}\n`; }catch(_){}
   pieces.forEach(p=>{ t+=`\n${tm(p.start)}–${p.live&&p.end>=p.seg.end?"now":tm(p.end)}  ${payName[p.pay]}: ${label(p)}${p.tag==="FUEL"?" (fuel)":""} (${hm(p.end-p.start)} hrs)${ticketTxt(p.seg)}`;
     if(p.mi) t+=`  ${miTxt(p.mi)}`;
     const a=odoAt(p.start), b=odoAt(p.end); if(p.type==="DRIVE"&&a&&b&&b.mi>=a.mi) t+=`  odo ${fmtMi(a.mi)} → ${fmtMi(b.mi)}`;
@@ -1270,6 +1273,7 @@ function renderAuto(){
   if(!VAN_FINDING) $("vanHint").textContent = st.vanErr ? `Couldn't start watching (${st.vanErr}). Check that Bluetooth is on.` : st.vanAddr ? `Watching for ${st.vanName||st.vanAddr}`+(st.vanSeen?` · last seen ${when(st.vanSeen)}`:"")+(st.vanVolts?` · ${st.vanVolts} V`:"") : "Turn the van on, then tap Find my vLinker.";
   $("autoBoot").checked=st.autoBoot!==false; $("standby").checked=st.standby!==false;
   $("autoEnd").checked=!!st.autoEndHome; $("autoEnd").disabled=!st.home && !st.autoEndHome;
+  if($("autoClockIn")) $("autoClockIn").checked=st.autoClockIn!==false;
   $("autoEndHint").textContent=!st.home?"Save your home location below first.":"";
 }
 $("autoStart").onchange=e=>{ if(e.target.checked&&!(S.perm||{}).bt) A.askBluetooth(); A.setSetting("autoStartBt",e.target.checked?"1":"0"); track(e.target.checked?"auto-start-on":"auto-start-off"); refresh(); };
@@ -1343,6 +1347,7 @@ window.onVanFind=r=>{ VAN_FINDING=false; $("vanFind").disabled=false;
 $("standby").onchange=e=>{ A.setSetting("standby",e.target.checked?"1":"0"); track(e.target.checked?"standby-on":"standby-off"); refresh(); };
 $("autoBoot").onchange=e=>{ A.setSetting("autoBoot",e.target.checked?"1":"0"); track(e.target.checked?"auto-boot-on":"auto-boot-off"); refresh(); };
 $("autoEnd").onchange=e=>{ A.setSetting("autoEndHome",e.target.checked?"1":"0"); track(e.target.checked?"auto-end-on":"auto-end-off"); refresh(); };
+if($("autoClockIn")) $("autoClockIn").onchange=e=>{ A.setSetting("autoClockIn",e.target.checked?"1":"0"); track(e.target.checked?"clockin-on":"clockin-off"); refresh(); };
 window.onFordWait=n=>{ let left=n; const b=$("fordRawBtn"), tick=()=>{ if(!b.disabled) return; b.textContent=left>0?`Ford asked us to wait… ${left} s`:"Asking Ford…"; if(left-->0) setTimeout(tick,1000); }; tick(); };
 window.onFordRaw=t=>{ $("fordRawBtn").disabled=false; $("fordRawBtn").textContent="View raw Ford data"; $("frText").textContent=t; $("fordRawDlg").hidden=false; $("fordRawDlg").querySelector("pre").scrollTop=0; refresh(); };
 $("frCopy").onclick=()=>A.copy($("frText").textContent);

@@ -214,6 +214,7 @@ class TrackerService : Service(), LocationListener {
             var prev = start
             if (marks != null) for (i in 0 until marks.length()) { val m = marks.optLong(i); if (m > prev) { tickets.add(m - prev); prev = m } }
             Notify.atStore(c, store, now - start, (start - travelStart).coerceAtLeast(0L), firstStore, tickets.toLongArray(), now - prev)
+            if (firstStore) ClockIn.onFirstStore(c, store, start)   // left home, reached first Publix: open time tracking once
             return store
         }
 

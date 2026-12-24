@@ -63,7 +63,7 @@ object Notify {
      * Travel is the whole door-to-door gap since you left the last store/home (drives plus any stop between, e.g. fuel).
      * Updates in place (same ID) on each location fix; cleared when you leave.
      */
-    const val CLOCK_IN_URL = "https://timetracking.publix.org/app/home"
+    const val CLOCK_IN_URL = "https://timetracking.publix.org/app/associateweeklytimesheets"
     private const val EDGE = "com.microsoft.emmx"
 
     /** Opens the Publix time-tracking page to clock in — in Edge when it's installed, else the default browser. */
