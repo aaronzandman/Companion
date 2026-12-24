@@ -274,7 +274,7 @@ class MainActivity : Activity() {
         // the final "Team" tab must be found. Then pull. A saved recorded path, if any, overrides the default.
         private const val REPLAY = """
 (function(){
-  var DEFAULT=["Field Service","Team Que"];
+  var DEFAULT=["PTS Service Tech","Field Service","Team Que"];
   var targets=DEFAULT;
   try{ var p=JSON.parse(Cap.getPath()||'[]'); p=(p||[]).map(function(s){ return s&&s.text; }).filter(function(x){ return x&&(''+x).trim(); }); if(p.length) targets=p; }catch(e){}
   function fire(el){ ['pointerover','pointerenter','pointerdown','mousedown','mouseup','click'].forEach(function(t){ try{ el.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window})); }catch(e){} }); try{ el.click(); }catch(e){} }
