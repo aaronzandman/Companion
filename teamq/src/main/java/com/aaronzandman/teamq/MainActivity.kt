@@ -305,14 +305,14 @@ class MainActivity : Activity() {
 <div class="wrap">
  <div id="wcs"></div>
  <div style="margin-top:6px"><span class="chip" onclick="pick('mine')">My centers</span><span class="chip" onclick="pick('all')">All centers</span><span class="chip" onclick="pick('none')">Clear</span></div>
- <div style="margin-top:8px"><span class="chip on" id="aAll" onclick="setA('all')">All</span><span class="chip" id="aUn" onclick="setA('un')">Unassigned only</span></div>
+ <div id="stats" style="margin-top:8px"></div>
  <input id="q" placeholder="Search store, order #, text…" oninput="render()">
  <div id="list"></div>
  <div><button class="sec" onclick="Cap.openSap()">Back to SAP</button><button class="sec" onclick="shareRaw()">Share raw JSON</button><button onclick="copyList()">Copy filtered</button></div>
  <div class="hint" id="src" style="margin-top:8px"></div>
 </div>
 <script>
-var ORDERS=[], WC={}, SEL={}, MINE={"CLT_20E":1,"CLT_20F":1}, assign="all", srcNote="";
+var ORDERS=[], WC={}, SEL={}, ST={}, STSEL={}, MINE={"CLT_20E":1,"CLT_20F":1}, srcNote="";
 function gid(x){return document.getElementById(x);}
 // Orders arrive either as a plain OData JSON body OR inside a multipart batch response. This pulls the
 // OrderSet records out of both: brace-match each {"d":...} blob and read its results.
@@ -344,51 +344,63 @@ function load(){
   });
   // Discover every work center / district present and show them ALL by default, so a newly added
   // district appears on its own and its calls are visible without tapping anything.
-  ORDERS.forEach(function(o){ var w=o.WorkCenter||"?"; WC[w]=(WC[w]||0)+1; });
-  Object.keys(WC).forEach(function(w){ SEL[w]=1; });
+  ORDERS.forEach(function(o){ var w=o.WorkCenter||"?"; WC[w]=(WC[w]||0)+1; var s=(o.StatusText||"?").trim()||"?"; ST[s]=(ST[s]||0)+1; });
+  // Default to YOUR centers if any are present (that's your actionable orphan list), else show all.
+  var hasMine=Object.keys(WC).some(function(w){ return MINE[w]; });
+  Object.keys(WC).forEach(function(w){ if(!hasMine || MINE[w]) SEL[w]=1; });
+  Object.keys(ST).forEach(function(s){ STSEL[s]=1; });
   var pages=(all.pages||[]).length, newWc=Object.keys(WC).filter(function(w){ return !MINE[w] && w!=="?"; });
   var tried=(all.tried||[]).join("  ");
-  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" orders across "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" feed page"+(pages>1?"s":"")+")"):"")+". Unassigned: "+ORDERS.filter(isUn).length+(newWc.length?(". Other-than-yours: "+newWc.join(", ")):"")) : ("No order records yet. In SAP open Field Service, then the Team Queue tab so the list loads — THEN tap Pull. (Tried: "+tried+")");
-  renderChips(); render();
+  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" team-queue orders across "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" feed page"+(pages>1?"s":"")+")"):"")+". In your centers: "+ORDERS.filter(function(o){return MINE[o.WorkCenter];}).length+(newWc.length?(". Also present: "+newWc.join(", ")):"")) : ("No order records yet. In SAP open Field Service, then the Team Queue tab so the list loads — THEN tap Pull. (Tried: "+tried+")");
+  renderChips(); renderStatus(); render();
   gid("src").textContent = srcNote + (all.page?("  ·  "+all.page):"");
 }
-function isUn(o){ return !(o.ServiceTech&&String(o.ServiceTech).trim()); }
 function renderChips(){
   var keys=Object.keys(WC).sort();
-  gid("wcs").innerHTML = '<div class="hint">Work centers found (all shown; tap to narrow). ★ = yours:</div>'+keys.map(function(w){
+  gid("wcs").innerHTML = '<div class="hint">Work centers found (tap to toggle). ★ = yours:</div>'+keys.map(function(w){
     var on=SEL[w]?" on":""; var star=MINE[w]?"★ ":"";
     return '<span class="chip'+on+'" onclick="toggleWc(this,\''+w+'\')">'+star+esc(w)+' ('+WC[w]+')</span>';
   }).join("");
 }
+var STK=[];
+function renderStatus(){
+  STK=Object.keys(ST).sort();
+  gid("stats").innerHTML = '<div class="hint">Status (tap to toggle):</div>'+STK.map(function(s,i){
+    var on=STSEL[s]?" on":"";
+    return '<span class="chip'+on+'" onclick="toggleSt(this,'+i+')">'+esc(s)+' ('+ST[s]+')</span>';
+  }).join("");
+}
 function toggleWc(el,w){ if(SEL[w]) delete SEL[w]; else SEL[w]=1; el.className="chip"+(SEL[w]?" on":""); render(); }
+function toggleSt(el,i){ var s=STK[i]; if(STSEL[s]) delete STSEL[s]; else STSEL[s]=1; el.className="chip"+(STSEL[s]?" on":""); render(); }
 function pick(mode){
   SEL={};
   if(mode==="all") Object.keys(WC).forEach(function(w){ SEL[w]=1; });
   else if(mode==="mine") Object.keys(WC).forEach(function(w){ if(MINE[w]) SEL[w]=1; });
   renderChips(); render();
 }
-function setA(a){ assign=a; gid("aAll").className="chip"+(a==="all"?" on":""); gid("aUn").className="chip"+(a==="un"?" on":""); render(); }
 function match(o){
   if(!SEL[o.WorkCenter||"?"]) return false;
-  if(assign==="un" && !isUn(o)) return false;
+  if(!STSEL[(o.StatusText||"?").trim()||"?"]) return false;
   var q=(gid("q").value||"").toLowerCase(); if(!q) return true;
-  return [o.OrderId,o.StoreId,o.CustomerName,o.OrderText,o.ServiceTech,o.WorkCenter].join(" ").toLowerCase().indexOf(q)>=0;
+  return [o.OrderId,o.StoreId,o.CustomerName,o.OrderText,o.WorkCenter,o.StatusText].join(" ").toLowerCase().indexOf(q)>=0;
 }
+function dueStr(o){ var v=o.DueDateTS||""; var m=(''+v).match(/\d{10,}/); if(!m) return ""; var d=new Date(parseInt(m[0],10)); return isNaN(d.getTime())?"":(d.getMonth()+1)+"/"+d.getDate(); }
 function row(o){
-  var un=isUn(o);
-  return '<div class="o'+(un?" orphan":"")+'"><div class="t">'+esc(o.OrderText||"(no text)")+
-    (un?'<span class="tag un">ORPHAN</span>':'')+'<span class="tag wc">'+esc(o.WorkCenter||"?")+'</span></div>'+
+  var mine=MINE[o.WorkCenter]?" orphan":"";
+  var due=dueStr(o);
+  return '<div class="o'+mine+'"><div class="t">'+esc(o.OrderText||"(no text)")+
+    (MINE[o.WorkCenter]?'<span class="tag un">YOURS</span>':'')+'<span class="tag wc">'+esc(o.WorkCenter||"?")+'</span></div>'+
     '<div class="m">'+esc(o.StoreId||"")+' '+esc(o.CustomerName||"")+' · #'+esc(o.OrderId||"")+'</div>'+
-    '<div class="m">'+esc(o.StatusText||"")+' · '+esc(o.PriorityText||"")+' · Tech: '+esc(un?"— unassigned":o.ServiceTech)+'</div></div>';
+    '<div class="m">'+esc(o.StatusText||"")+' · '+esc(o.PriorityText||"")+(due?(' · due '+due):'')+'</div></div>';
 }
 function render(){
   var f=ORDERS.filter(match);
   gid("count").textContent = f.length+" of "+ORDERS.length+" shown";
-  gid("list").innerHTML = f.length? f.map(row).join("") : '<div class="hint" style="margin-top:10px">Nothing matches. Tap more work centers or clear the search.</div>';
+  gid("list").innerHTML = f.length? f.map(row).join("") : '<div class="hint" style="margin-top:10px">Nothing matches. Tap more work centers or statuses, or clear the search.</div>';
 }
 function copyList(){
   var f=ORDERS.filter(match);
-  var txt=f.map(function(o){ return [o.StoreId,o.CustomerName,"#"+o.OrderId,o.WorkCenter,isUn(o)?"UNASSIGNED":o.ServiceTech,o.OrderText].join("  |  "); }).join("\n");
+  var txt=f.map(function(o){ return [o.StoreId,o.CustomerName,"#"+o.OrderId,o.WorkCenter,o.StatusText,o.OrderText].join("  |  "); }).join("\n");
   Cap.copy(txt||"(none)");
 }
 function shareRaw(){ Cap.shareRaw(); }
