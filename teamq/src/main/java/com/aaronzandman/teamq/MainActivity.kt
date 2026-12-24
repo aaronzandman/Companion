@@ -126,6 +126,8 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun getPath(): String = savedPath
         @JavascriptInterface fun autoPull() = runOnUiThread { pull() }
+        @JavascriptInterface fun getMap(): String = prefs().getString("wcTeam", "{}") ?: "{}"
+        @JavascriptInterface fun saveMap(json: String) = runOnUiThread { if (json.isNotBlank() && json != "{}") prefs().edit().putString("wcTeam", json).apply() }
         @JavascriptInterface fun getMine(): String = prefs().getString("mine", "{}") ?: "{}"
         @JavascriptInterface fun saveMine(json: String) = runOnUiThread {
             prefs().edit().putString("mine", if (json.isBlank()) "{}" else json).apply()
@@ -246,7 +248,15 @@ class MainActivity : Activity() {
     ids.slice(0,40).forEach(function(id){ q.push(orderUrl("ServiceTeam eq '"+id+"'")); });
     queueRun(q,0);
   }
-  // Enumerate all teams, then sweep. ServiceTeamSet is best-effort; if it stalls, the watchdog + captures win.
+  // FAST PATH: if you've saved your work centers and we know which team each belongs to, pull ONLY those
+  // team(s) instead of sweeping the whole company.
+  var mine={}, map={};
+  try{ mine=JSON.parse(Cap.getMine()||'{}')||{}; }catch(e){}
+  try{ map=JSON.parse(Cap.getMap()||'{}')||{}; }catch(e){}
+  var mk=Object.keys(mine);
+  if(mk.length){ var tm={}, ok=true; mk.forEach(function(w){ var id=map[w]; if(id) tm[id]=1; else ok=false; });
+    if(ok && Object.keys(tm).length){ queueRun(Object.keys(tm).map(function(id){ return orderUrl("ServiceTeam eq '"+id+"'"); }),0); return; } }
+  // Otherwise enumerate all teams and sweep (also learns the center→team map). Best-effort; watchdog + captures win.
   tfetch(SB+"/ServiceTeamSet?%24format=json&%24top=500",8000)
     .then(function(r){ return r.text(); })
     .then(function(t){ teamsBody=t.slice(0,200000); var ids={};
@@ -323,7 +333,7 @@ class MainActivity : Activity() {
 <div class="wrap">
  <div id="teams"></div>
  <div id="wcs" style="margin-top:8px"></div>
- <div style="margin-top:6px"><span class="chip" onclick="pick('all')">All centers</span><span class="chip" onclick="pick('mine')">My centers</span><span class="chip" onclick="pick('none')">Clear</span><span class="chip" onclick="saveMine()">★ Save shown as mine</span></div>
+ <div style="margin-top:6px"><span class="chip" onclick="pick('all')">All centers</span><span class="chip" onclick="pick('mine')">My centers</span><span class="chip" onclick="pick('none')">Clear</span><span class="chip" onclick="saveMine()">★ Save as my centers (faster pulls)</span></div>
  <div id="stats" style="margin-top:8px"></div>
  <div style="margin-top:8px"><span class="chip on" id="vList" onclick="setView('list')">List</span><span class="chip" id="vTech" onclick="setView('tech')">By technician</span></div>
  <input id="q" placeholder="Search store, order #, text…" oninput="render()">
@@ -369,12 +379,18 @@ function load(){
   // Auto-populate EVERY team, district and status found and show them all by default, wherever you are in the
   // company — anything new appears on its own and ON. "My centers" is whatever you've saved, not a guess.
   Object.keys(TM).forEach(function(t){ TMSEL[t]=1; });
-  Object.keys(WC).forEach(function(w){ SEL[w]=1; });
   Object.keys(ST).forEach(function(s){ STSEL[s]=1; });
+  // Default the view to YOUR saved centers when set (your import focus); else show all.
+  var haveMine=Object.keys(MINE).length>0;
+  Object.keys(WC).forEach(function(w){ if(!haveMine || MINE[w]) SEL[w]=1; });
+  // Learn which team each work center belongs to, so next Pull can fetch only your team(s). Merge with prior.
+  var map={}; try{ map=JSON.parse(Cap.getMap()||"{}")||{}; }catch(e){}
+  ORDERS.forEach(function(o){ if(o.WorkCenter && (o.ServiceTeam||o.ServiceTeam===0)) map[o.WorkCenter]=String(o.ServiceTeam); });
+  try{ Cap.saveMap(JSON.stringify(map)); }catch(e){}
   var pages=(all.pages||[]).length;
   var mineCount=ORDERS.filter(function(o){return MINE[o.WorkCenter];}).length;
   var baseNote=all.base?(" · "+all.base):"";
-  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" orders · "+Object.keys(TM).length+" team"+(Object.keys(TM).length>1?"s":"")+" · "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" page"+(pages>1?"s":"")+")"):"")+(Object.keys(MINE).length?(". In your saved centers: "+mineCount):". Tap your centers, then ★ Save shown as mine.")) : ("No order records yet. In SAP open Field Service, then the Team Queue (or All Teams) tab so the list loads — THEN tap Pull."+baseNote);
+  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" orders · "+Object.keys(TM).length+" team"+(Object.keys(TM).length>1?"s":"")+" · "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" page"+(pages>1?"s":"")+")"):"")+(Object.keys(MINE).length?(". Showing your saved centers ("+mineCount+"). Next Pull fetches only their team — faster."):". Tap your work centers, then ★ Save as my centers so the next Pull is fast.")) : ("No order records yet. In SAP open Field Service, then the Team Queue (or All Teams) tab so the list loads — THEN tap Pull."+baseNote);
   renderTeams(); renderChips(); renderStatus(); render();
   gid("src").textContent = srcNote + (all.page?("  ·  "+all.page):"");
 }
