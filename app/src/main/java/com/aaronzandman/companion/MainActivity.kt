@@ -535,18 +535,123 @@ class MainActivity : Activity() {
             VanWatch.start(this@MainActivity); VanLink.start(this@MainActivity)
         }
 
-        /** Connects and reads the odometer once; calls onObdTest(result) with the reading and a short log. */
+        /** Reads the odometer once through the active profile; calls onObdTest(result) with the reading and a short log. */
         @JavascriptInterface fun obdTest() {
             Thread {
                 val log = StringBuilder()
-                DiagLog.w(this@MainActivity, "OBD", "Test connect tapped")
-                val mi = Obd.readMiles(this@MainActivity, log, deep = true)
-                DiagLog.w(this@MainActivity, "OBD", "Test connect result: ${mi?.let { "%.1f mi".format(it) } ?: "no reading"} · ${log.toString().replace("\n", " | ").take(300)}")
-                if (mi != null) Obd.record(this@MainActivity, System.currentTimeMillis(), mi)
+                val mi = Obd.readMiles(this@MainActivity, log)
                 val res = JSONObject().put("ok", mi != null).put("miles", mi ?: JSONObject.NULL).put("log", log.toString())
                 runOnUiThread { web.evaluateJavascript("onObdTest($res)", null) }
             }.start()
         }
+
+        // ---------------- Vehicle odometer: full diagnostic, fine-tuning and profiles ----------------
+        /** "" if the full test can run now, otherwise the reason (no adapter / van moving). */
+        @JavascriptInterface fun odoCanTest(): String {
+            if (Radio.paired(this@MainActivity).isEmpty()) return "No Bluetooth adapter is paired. Pair your vLinker in Android's Bluetooth settings first."
+            return VanJob.movingNote(this@MainActivity) ?: ""
+        }
+        @JavascriptInterface fun odoTest(dash: String) {
+            VanJob.test(this@MainActivity, dash.filter { it.isDigit() || it == '.' }.toDoubleOrNull())
+        }
+        @JavascriptInterface fun odoStop() = VanJob.stop()
+        /** Starts the drive check in a foreground service so it survives a map on screen. */
+        @JavascriptInterface fun odoDrive() = runOnUiThread {
+            val i = Intent(this@MainActivity, OdoDriveService::class.java)
+            try { if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i) } catch (_: Exception) { startService(i) }
+        }
+        /** Save the last passing test as the active vehicle profile. */
+        @JavascriptInterface fun odoUse(name: String): Boolean = VanJob.useDetected(this@MainActivity, name.ifBlank { "My vehicle" })
+        @JavascriptInterface fun odoStatus(): String {
+            val c = this@MainActivity; val j = JSONObject()
+            j.put("doing", VanJob.doing.name).put("version", VanJob.version).put("stopping", VanJob.stopping)
+            j.put("stepNames", JSONArray(Tester.STEPS))
+            j.put("steps", JSONArray().apply { VanJob.steps.forEach { put(JSONObject().put("state", it.state).put("note", it.note)) } })
+            VanJob.outcome?.let { o ->
+                j.put("outcome", JSONObject().put("verdict", o.verdict.name).put("title", o.title).put("meaning", o.meaning)
+                    .put("next", JSONArray(o.next)).put("canUse", o.best != null)
+                    .put("bestMiles", o.best?.miles ?: JSONObject.NULL)
+                    .put("bestName", o.best?.let { "${it.m.name} · ${it.m.request} @${it.m.header}" } ?: JSONObject.NULL)
+                    .put("backupName", o.backup?.let { "${it.m.name} · ${it.m.request} @${it.m.header}" } ?: JSONObject.NULL))
+            }
+            VanJob.drive?.let { d -> j.put("drive", JSONObject().put("reads", d.reads).put("good", d.good).put("drops", d.drops).put("miles", d.miles).put("backwards", d.backwards).put("words", VanJob.driveWords)) }
+            j.put("log", VanJob.tail(120))
+            j.put("reports", JSONArray().apply { VanJob.reports(c).take(20).forEach { put(JSONObject().put("name", it.name).put("t", it.lastModified())) } })
+            return j.toString()
+        }
+        @JavascriptInterface fun odoReport(name: String): String =
+            VanJob.reports(this@MainActivity).firstOrNull { it.name == name }?.let { try { it.readText() } catch (_: Exception) { "" } } ?: ""
+        /** One read through the active profile, for the confirm screen. Does NOT log it. */
+        @JavascriptInterface fun odoReadNow() {
+            Thread {
+                val log = StringBuilder(); val mi = Obd.readMiles(this@MainActivity, log)
+                val res = JSONObject().put("ok", mi != null).put("miles", mi ?: JSONObject.NULL).put("log", log.toString())
+                runOnUiThread { web.evaluateJavascript("onOdoRead($res)", null) }
+            }.start()
+        }
+        /** Confirm the shown reading matches the dash: mark the profile verified and log this reading. */
+        @JavascriptInterface fun odoConfirm(miles: String): Boolean {
+            val c = this@MainActivity; val mi = miles.filter { it.isDigit() || it == '.' }.toDoubleOrNull() ?: return false
+            val list = Profiles.all(c); val p = list.firstOrNull { it.id == Profiles.activeId(c) } ?: return false
+            p.verifiedAt = System.currentTimeMillis(); Profiles.saveAll(c, list)
+            Obd.record(c, System.currentTimeMillis(), mi); return true
+        }
+        /** Try a custom/edited read-only method once (routed through Safe before sending). */
+        @JavascriptInterface fun odoTry(setupCsv: String, request: String): Boolean =
+            VanJob.console(this@MainActivity, setupCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }, request.trim())
+
+        @JavascriptInterface fun profiles(): String {
+            val c = this@MainActivity; val active = Profiles.activeId(c); val arr = JSONArray()
+            Profiles.all(c).forEach { p ->
+                arr.put(JSONObject().put("id", p.id).put("name", p.name).put("active", p.id == active)
+                    .put("verified", p.verified).put("linkType", p.linkType).put("offsetMi", p.offsetMi).put("minReadSec", p.minReadSec)
+                    .put("main", p.main?.toJson() ?: JSONObject.NULL).put("backup", p.backup?.toJson() ?: JSONObject.NULL)
+                    .put("hasDetected", p.detectedMain != null))
+            }
+            return JSONObject().put("active", active).put("list", arr).toString()
+        }
+        /** Merges the fields present in [json] into the profile with that id (keeps the detected methods). */
+        @JavascriptInterface fun profileSave(json: String): Boolean {
+            return try {
+                val c = this@MainActivity; val o = JSONObject(json)
+                val id = o.optString("id").ifEmpty { System.currentTimeMillis().toString() }
+                val prior = Profiles.all(c).firstOrNull { it.id == id }
+                val main = if (o.has("main")) ReadMethod.from(o.optJSONObject("main")) else prior?.main
+                val backup = if (o.has("backup")) ReadMethod.from(o.optJSONObject("backup")) else prior?.backup
+                val changed = prior != null && (prior.main?.toJson()?.toString() != main?.toJson()?.toString() ||
+                    prior.backup?.toJson()?.toString() != backup?.toJson()?.toString())
+                val p = Profile(id, o.optString("name", prior?.name ?: "My vehicle"), o.optString("linkType", prior?.linkType ?: ""),
+                    main, backup, o.optDouble("offsetMi", prior?.offsetMi ?: 0.0), o.optInt("minReadSec", prior?.minReadSec ?: 20),
+                    if (changed) 0L else (prior?.verifiedAt ?: 0L),   // a changed method must be re-confirmed before it logs
+                    prior?.detectedMain, prior?.detectedBackup)
+                if (prior != null) Store.put(c, "odoUndo_$id", prior.toJson().toString())
+                Profiles.upsert(c, p); true
+            } catch (_: Exception) { false }
+        }
+        @JavascriptInterface fun profileUndo(id: String): Boolean {
+            val c = this@MainActivity; val prev = Store.get(c, "odoUndo_$id", "")
+            if (prev.isEmpty()) return false
+            return try { Profiles.upsert(c, Profile.from(JSONObject(prev))); Store.put(c, "odoUndo_$id", ""); true } catch (_: Exception) { false }
+        }
+        @JavascriptInterface fun profileResetDetected(id: String): Boolean {
+            val c = this@MainActivity; val list = Profiles.all(c); val p = list.firstOrNull { it.id == id } ?: return false
+            if (p.detectedMain == null) return false
+            Store.put(c, "odoUndo_$id", p.toJson().toString())
+            p.main = p.detectedMain; p.backup = p.detectedBackup; p.verifiedAt = 0L
+            Profiles.saveAll(c, list); return true
+        }
+        @JavascriptInterface fun profileActivate(id: String) { Profiles.setActive(this@MainActivity, id) }
+        @JavascriptInterface fun profileDelete(id: String) { Profiles.delete(this@MainActivity, id) }
+        @JavascriptInterface fun profileVerify(id: String): Boolean {
+            val c = this@MainActivity; val list = Profiles.all(c); val p = list.firstOrNull { it.id == id } ?: return false
+            p.verifiedAt = System.currentTimeMillis(); Profiles.saveAll(c, list); return true
+        }
+        @JavascriptInterface fun profileImport(text: String): Boolean {
+            val c = this@MainActivity; val p = Profiles.importText(text) ?: return false
+            Profiles.upsert(c, p); Profiles.setActive(c, p.id); return true
+        }
+        @JavascriptInterface fun profileExport(id: String): String =
+            Profiles.all(this@MainActivity).firstOrNull { it.id == id }?.let { Profiles.exportText(it) } ?: ""
 
         @JavascriptInterface fun startDay() = runOnUiThread { doStartDay() }
 

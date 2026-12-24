@@ -13,10 +13,11 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
- * Reads the vehicle odometer through an ELM327-compatible adapter (Vgate vLinker FD+ and similar),
- * over regular Bluetooth (paired, SPP) or Bluetooth LE.
- * Odometer: standard PID 01 A6 (4 bytes, 0.1 km) → miles = raw / 16.09344  (same as the owner's Torque PID
- * "Ford Transit Odometer 2020+"). Fallback: Ford 22 DD01 via header 7E0 (3 bytes, km).
+ * Reads the vehicle odometer through an ELM327-compatible adapter (Vgate vLinker FD+ and similar), over
+ * regular Bluetooth (paired, SPP) or Bluetooth LE. HOW it reads is a vehicle Profile (see Profiles.kt): a
+ * main and backup method, each = setup commands + a request + how to read the reply. Setup is sent once per
+ * connection, then only the request. With no profile yet, it probes the known Ford methods and saves the
+ * first that works as an unverified profile for you to confirm against the dash.
  */
 object Obd {
     private val SPP: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -131,6 +132,7 @@ object Obd {
 
     // ---------------- reading the odometer ----------------
     private fun hex(s: String) = s.uppercase().replace(Regex("[^0-9A-F]"), "")
+    private fun clean(s: String) = s.trim().replace(Regex("[\\r\\n]+"), " | ").ifEmpty { "(nothing)" }
 
     @SuppressLint("MissingPermission")
     private fun open(ctx: Context): Link {
@@ -146,74 +148,98 @@ object Obd {
         return Ble(ctx, dev)
     }
 
-    /** 41 A6 AABBCCDD → (AABBCCDD)/10 km (standard odometer PID, Ford Transit 2020+). */
-    private fun parseA6(resp: String): Double? =
-        Regex("41A6([0-9A-F]{8})").find(resp)?.let { val raw = it.groupValues[1].toLong(16); if (raw > 0) raw / 10.0 else null }
+    // Setup is sent once per connection: we remember which link+method was last configured and skip re-sending.
+    @Volatile private var setupLink: Link? = null
+    @Volatile private var setupSig: String? = null
 
-    /** 62 DD01 AABBCC(DD) → km (Ford mode-22 odometer DID, same value from whichever module answers). */
-    private fun parseDid(resp: String): Double? =
-        Regex("62DD01([0-9A-F]{6,8})").find(resp)?.let { val v = it.groupValues[1].take(8).toLong(16); if (v > 0) v.toDouble() else null }
+    private fun applySetup(link: Link, setup: List<String>, fresh: Boolean, log: StringBuilder?) {
+        val sig = setup.joinToString("|")
+        if (!fresh && setupLink === link && setupSig == sig) return   // already configured on this held connection
+        if (fresh) { link.send("ATZ", 3000); log?.append("ATZ (new connection)\n"); Thread.sleep(300) }
+        for (c in setup) { val r = link.send(c, 1500); log?.append("$c → ${clean(r)}\n") }
+        setupLink = link; setupSig = sig
+    }
 
-    /**
-     * Returns the odometer in miles, or null. [log] collects what happened, for the test screen.
-     * [deep] adds extra probes (VIN, supported PIDs, the odometer DID on several module headers) so a
-     * vehicle that answers none of the usual requests can still be diagnosed from the Test reading log.
-     */
+    /** The adapter rebooted on its own (brown-out, etc.): it echoes its banner when we didn't ask for it. */
+    private fun restarted(raw: String) = raw.uppercase().contains("ELM327")
+
+    /** Sends one method's request (after its setup) and returns odometer miles, or null. Retries once if the adapter rebooted. */
+    private fun tryMethod(link: Link, m: ReadMethod, fresh: Boolean, log: StringBuilder?): Double? {
+        Safe.check(m.setup, m.request)?.let { log?.append("skipped (not allowed): $it\n"); return null }
+        applySetup(link, m.setup, fresh, log)
+        var raw = link.send(m.request, 5000); log?.append("${m.request} → ${clean(raw)}\n")
+        if (restarted(raw)) {
+            log?.append("adapter rebooted — redoing setup, retrying once\n"); setupSig = null
+            applySetup(link, m.setup, true, log)
+            raw = link.send(m.request, 5000); log?.append("${m.request} → ${clean(raw)}\n")
+        }
+        val km = m.km(raw) ?: return null
+        return km / MI
+    }
+
+    /** Accept a reading only if it agrees with earlier ADAPTER readings from the same profile (never typed mileage). */
+    private fun accept(ctx: Context, pid: String, mi: Double, log: StringBuilder?): Boolean {
+        val last = lastForProfile(ctx, pid) ?: return true
+        val m0 = last.second; val dtH = (System.currentTimeMillis() - last.first).coerceAtLeast(1L) / 3_600_000.0
+        if (mi < m0 - 0.2) { log?.append("rejected %.1f: below the last reading %.1f (went backwards)\n".format(mi, m0)); return false }
+        val maxJump = maxOf(5.0, dtH * 100.0)   // nothing travels faster than ~100 mph for the time passed
+        if (mi - m0 > maxJump) { log?.append("rejected %.1f: jumped %.1f in %.2f h (too far)\n".format(mi, mi - m0, dtH)); return false }
+        return true
+    }
+
+    /** The newest earlier reading from the same profile, as (timeMs, miles). */
+    private fun lastForProfile(ctx: Context, pid: String): Pair<Long, Double>? {
+        val a = JSONArray(Store.get(ctx, "odoLog", "[]")); var best: Pair<Long, Double>? = null
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i); if (o.optString("p") != pid) continue
+            val t = o.optLong("t"); if (best == null || t > best!!.first) best = t to o.optDouble("mi")
+        }
+        return best
+    }
+
+    private val BASE = listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATSP6")
+
+    /** No profile yet: try the known Ford methods in order, and save the first that works as an unverified profile. */
+    private fun probe(ctx: Context, link: Link, fresh: Boolean, log: StringBuilder?): Double? {
+        val probes = listOf(
+            ReadMethod(BASE + listOf("ATSH7E0", "ATCRA7E8"), "22F4A6", "62F4A6", 0, 4, 10),
+            ReadMethod(BASE + listOf("ATSH7E0", "ATCRA7E8"), "22DD01", "62DD01", 0, 3, 1),
+            ReadMethod(BASE + listOf("ATSH760", "ATCRA768"), "22DD01", "62DD01", 0, 3, 1),
+            ReadMethod(BASE + listOf("ATSH7DF", "ATAR"), "01A6", "41A6", 0, 4, 10)   // 2020 Transit answers this
+        )
+        for (m in probes) {
+            val mi = tryMethod(link, m, fresh, log) ?: continue
+            val p = Profile(System.currentTimeMillis().toString(), "My vehicle (detected)", "",
+                m, null, 0.0, 20, 0L, m, null)
+            Profiles.upsert(ctx, p)
+            log?.append("found a method that works (${m.label()}) \u2014 saved as an unverified profile. Confirm it against the dash.\n")
+            return mi
+        }
+        if (log != null) log.append("No odometer value from any known method. Run the Vehicle odometer test for a full diagnosis.\n")
+        return null
+    }
+
+    /** Returns the odometer in miles (profile's main, then backup), or null. [log] collects what happened. */
     fun readMiles(ctx: Context, log: StringBuilder? = null, deep: Boolean = false): Double? {
       synchronized(lock) {
-        var link: Link? = null
         val shared = VanSession.link()   // the van session already holds the adapter: read through it
+        val fresh = shared == null
+        var link: Link? = null
         try {
             link = shared ?: open(ctx)
-            log?.append(if (shared != null) "(using the held van connection)\n" else "")
-            for (c in listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) {
-                val r = link.send(c, if (c == "ATZ") 3000 else 2000); log?.append("$c → ${r.trim().replace("\r", " ")}\n")
-                if (c == "ATZ") Thread.sleep(300)
+            log?.append(if (shared != null) "(using the held van connection)\n" else "(opened a connection)\n")
+            val prof = Profiles.active(ctx)
+            if (prof?.main == null && prof?.backup == null) return probe(ctx, link, fresh, log)
+
+            for (m in listOfNotNull(prof.main, prof.backup)) {
+                val mi0 = tryMethod(link, m, fresh, log) ?: continue
+                val mi = mi0 + prof.offsetMi
+                if (!accept(ctx, prof.id, mi, log)) continue
+                return mi
             }
-            // Logs the raw reply (not hex-stripped) so bus errors like "SEARCHING.../UNABLE TO CONNECT" stay readable.
-            fun ask(cmd: String, t: Long): String { val r = link!!.send(cmd, t); log?.append("$cmd → ${r.trim().replace("\r", " ")}\n"); return r }
-
-            // Wake the bus / let the adapter settle on the CAN protocol before asking for real data.
-            var talks = hex(ask("0100", 4000)).contains("4100")   // the vehicle answered the supported-PIDs query
-
-            if (deep && !talks) {
-                // The adapter isn't reaching the vehicle bus. Identify the adapter and sweep CAN protocols
-                // so we can tell a CAN-FD / wrong-protocol van apart from one that simply wasn't on.
-                ask("ATI", 1500)
-                val sti = ask("STI", 1500)                         // STN chip id (real vLinker FD+ answers STN2120)
-                ask("ATDPN", 1500)                                 // which protocol auto-search ended on
-                for (p in listOf("6", "7", "8", "9", "A", "B", "C")) {   // 11/29-bit CAN at 500k/250k, incl. extended
-                    link.send("ATSP$p", 1200)
-                    if (hex(ask("0100", 5000)).contains("4100")) { talks = true; log?.append("→ connected on protocol $p\n"); break }
-                }
-                if (!talks) {
-                    link.send("ATSP0", 1000)
-                    val chip = Regex("STN[0-9]{3,4}").find(sti.uppercase().replace(" ", ""))?.value ?: ""
-                    val verdict = when {
-                        chip.isNotEmpty() && chip != "STN2120" ->
-                            "VERDICT: this adapter ($chip) can't read this van. It's a classic-CAN chip (the vLinker FD/FD+ is classic-CAN only — 'FD' means Ford, not CAN FD), and the van answered no standard CAN protocol (CAN ERROR = nothing acknowledged). A 2026 Transit's bus is CAN FD, so it needs an adapter that explicitly supports CAN FD — e.g. OBDLink EX or MX+ (STN2120). No app update can work around the adapter's chip."
-                        chip == "STN2120" ->
-                            "VERDICT: this adapter ($chip) supports CAN FD but still didn't connect. Make sure the engine is running; if it still fails the van's secure gateway may be isolating the OBD bus."
-                        else ->
-                            "VERDICT: no CAN protocol connected (adapter chip unknown). Likely CAN FD or a bus this adapter can't open, or the van wasn't running."
-                    }
-                    log?.append("$verdict\n")
-                }
-            }
-
-            // 1) Standard odometer PID A6 (broadcast, no header).
-            parseA6(hex(ask("01A6", 8000)))?.let { return it / 1.609344 }
-
-            // 2) Ford mode-22 odometer DID DD01, tried on the usual module headers (PCM, then cluster).
-            for (h in listOf("7E0", "726", "720", "7E1")) {
-                link.send("ATSH$h", 1500)
-                parseDid(hex(ask("22DD01", 6000)))?.let { return it / 1.609344 }
-                if (!deep) break   // background reads only try the PCM header to stay quick
-            }
-            if (deep) log?.append("No odometer value recognized. Copy this whole log and send it in the chat.\n")
             return null
-        } catch (e: Exception) { log?.append("Error: ${e.message}\n"); return null }
-        finally { if (shared == null) link?.close() }
+        } catch (e: Exception) { log?.append("Error: ${e.message}\n"); setupLink = null; setupSig = null; return null }
+        finally { if (shared == null) { link?.close(); setupLink = null; setupSig = null } }
       }
     }
 
@@ -223,11 +249,20 @@ object Obd {
         val a = JSONArray(Store.get(ctx, "odoLog", "[]")); val out = JSONArray()
         val cut = System.currentTimeMillis() - 60L * 86_400_000L
         for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.optLong("t") >= cut) out.put(o) }
-        out.put(JSONObject().put("t", t).put("mi", Math.round(miles * 10) / 10.0))
+        val mi = Math.round(miles * 10) / 10.0
+        val pid = Profiles.activeId(ctx)
+        out.put(JSONObject().put("t", t).put("mi", mi).put("p", pid))
         Store.put(ctx, "odoLog", out.toString())
-        Store.put(ctx, "odoLast", JSONObject().put("t", t).put("mi", Math.round(miles * 10) / 10.0).toString())
+        Store.put(ctx, "odoLast", JSONObject().put("t", t).put("mi", mi).toString())
     }
 
     fun log(ctx: Context): JSONArray = JSONArray(Store.get(ctx, "odoLog", "[]"))
     fun enabled(ctx: Context) = Tier.obd(ctx) && Store.get(ctx, "obdAddr", "").isNotEmpty()
+
+    /** For automatic mileage logging: reads only when the active profile has been confirmed against the dash.
+     *  An unverified or changed method is still readable via readMiles (for the confirm screen) but never logged. */
+    fun readForLog(ctx: Context): Double? {
+        val mi = readMiles(ctx, null) ?: return null
+        return if (Profiles.active(ctx)?.verified == true) mi else null
+    }
 }

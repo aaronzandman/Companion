@@ -28,6 +28,13 @@ object Tracker {
     private val lock = Any()
 
     fun state(c: Context) = JSONObject(Store.get(c, "trk", "{}"))
+
+    /** The most recent GPS speed in mph, if a fix arrived in the last 30 s. For the parked check. */
+    fun lastSpeedMph(c: Context): Double? {
+        val last = state(c).optJSONObject("last") ?: return null
+        if (System.currentTimeMillis() - last.optLong("t") > 30_000L) return null
+        val ms = last.optDouble("speed", -1.0); return if (ms < 0) null else ms * 2.2369363
+    }
     private fun save(c: Context, s: JSONObject) {
         if (DiagLog.on(c)) try {   // recorder: note every change of what the timer thinks you're doing
             val o = state(c); val a = o.optJSONObject("cur"); val b = s.optJSONObject("cur")

@@ -25,14 +25,29 @@ object VanSession {
     @Volatile var engineOn = false
         private set
     @Volatile private var lastPingLog = 0L
+    /** While a Vehicle odometer test runs, the session gives up the adapter but does NOT end the drive. */
+    @Volatile var paused = false
+        private set
 
     fun enabled(c: Context) = Store.get(c, "vanHold", "0") == "1" && Store.get(c, "obdAddr", "").isNotBlank() && Store.get(c, "vanAclAddr", "").isNotBlank()
     fun active() = worker?.isAlive == true
     fun link(): Obd.Link? = held
 
+    /** Free the adapter for a diagnostic test, without ending the current drive. Blocks van pings until resumed. */
+    fun pauseForTest() {
+        paused = true
+        worker?.interrupt()
+        try { held?.close() } catch (_: Exception) {}
+        held = null
+        // Wait for the voltage-read thread to actually exit so the adapter is free for the test.
+        val w = worker; val until = System.currentTimeMillis() + 2000
+        while (w?.isAlive == true && System.currentTimeMillis() < until) { try { Thread.sleep(50) } catch (_: Exception) {} }
+    }
+    fun resumeAfterTest() { paused = false }
+
     /** A ping from the van's radio. */
     fun onPing(c: Context) {
-        if (!enabled(c)) return
+        if (!enabled(c) || paused) return
         val now = System.currentTimeMillis()
         if (active()) { if (now - lastPingLog > 10 * 60_000L) { lastPingLog = now; DiagLog.w(c, "VAN", "van ping (vLinker connection already held, engine ${if (engineOn) "running" else "off"})") }; return }
         val app = c.applicationContext
@@ -85,8 +100,9 @@ object VanSession {
         finally {
             held = null
             link.close()
-            if (engineOn) { engineOn = false; engine(c, false, null) }
-            VanWatch.log(c, "vLinker connection closed after ${(System.currentTimeMillis() - since) / 60_000} min")
+            // A test pause releases the adapter but must NOT end the drive; the real engine-off path still does.
+            if (engineOn && !paused) { engineOn = false; engine(c, false, null) }
+            VanWatch.log(c, "vLinker connection closed after ${(System.currentTimeMillis() - since) / 60_000} min" + if (paused) " (paused for a test)" else "")
         }
     }
 

@@ -346,6 +346,33 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
       <pre id="obdLog" class="hint" style="white-space:pre-wrap;display:none;background:var(--soft);padding:8px;border-radius:8px;font-size:12px"></pre>
       <button class="btn sec" id="obdLogCopy" hidden style="margin-top:6px">Copy diagnostic log</button>
     </div>
+    <div class="card" id="odoDiag">
+      <h2>Vehicle odometer test</h2>
+      <div class="hint">Works out how to read <b>this</b> van's odometer and tunes it to your vehicle — no new app build. Park the van, keep it running, then run the test.</div>
+      <div class="row" style="align-items:center;margin-top:8px"><input type="text" id="odoDash" inputmode="numeric" placeholder="Dash odometer now (optional, helps verify)" style="flex:1;min-width:0"><button class="btn" style="width:auto;margin:0" id="odoTestBtn">Run full test</button></div>
+      <button class="btn sec" id="odoStopBtn" hidden style="margin-top:6px">Stop the test</button>
+      <div id="odoSteps" style="margin-top:8px"></div>
+      <div id="odoResult" style="margin-top:8px"></div>
+      <div class="row" id="odoResultBtns" hidden style="margin-top:6px"><button class="btn" id="odoUseBtn">Use this method</button><button class="btn sec" id="odoDriveBtn">Drive check</button><button class="btn sec" id="odoReportBtn">Copy report</button></div>
+      <pre id="odoLog" class="hint" style="white-space:pre-wrap;display:none;background:var(--soft);padding:8px;border-radius:8px;font-size:12px;max-height:240px;overflow:auto"></pre>
+      <div id="odoStartFix" hidden style="margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--soft)"></div>
+
+      <details class="more" id="odoTune" style="margin-top:10px"><summary>Fine-tune &amp; profiles</summary>
+        <div class="hint" style="margin-top:6px">Pick a profile, adjust it, or confirm it against the dash. A changed method isn't used for mileage until you confirm it.</div>
+        <div id="odoProfiles" style="margin-top:6px"></div>
+        <details class="more" style="margin-top:8px"><summary>Add a custom method (advanced)</summary>
+          <div class="hint">Read-only. Request must be service 01, 09 or 22. Setup is comma-separated AT commands.</div>
+          <input type="text" id="odoCSetup" placeholder="Setup e.g. ATE0,ATL0,ATS0,ATH0,ATSP6,ATSH7E0,ATCRA7E8" style="width:100%;box-sizing:border-box;margin-top:4px;font-size:12px">
+          <div class="row" style="margin-top:4px"><input type="text" id="odoCReq" placeholder="Request e.g. 22F4A6" style="flex:1;min-width:0"><button class="btn sec" style="width:auto;margin:0" id="odoTryBtn">Try it</button></div>
+        </details>
+        <details class="more" style="margin-top:8px"><summary>Import / export a profile</summary>
+          <button class="btn sec" id="odoExportBtn">Export active profile</button>
+          <textarea id="odoImport" placeholder="Paste a profile or a &quot;Recipe for Companion&quot; here" style="width:100%;box-sizing:border-box;margin-top:4px;font-size:12px;min-height:60px"></textarea>
+          <button class="btn sec" id="odoImportBtn">Import</button>
+        </details>
+      </details>
+      <details class="more" id="odoReports" style="margin-top:8px"><summary>Saved reports</summary><div id="odoReportList"></div></details>
+    </div>
     <div class="card" id="fordCard">
       <h2>Ford connection</h2>
       <div class="hint">Reads the odometer and oil life from Ford. Your Ford details stay on this phone.</div>
@@ -1509,17 +1536,93 @@ function onObdScan(list){
 }
 $("obdTest").onclick=()=>{ $("obdLog").style.display="block"; $("obdLog").textContent="Connecting to the adapter… (the van must be on)"; A.obdTest(); };
 function onObdTest(r){
-  const v=(r.log||"").match(/VERDICT:[^\n]*/);
   const head = r.ok
     ? `✓ Odometer: ${fmtMi(r.miles)} miles\n\n`
-    : (v
-        ? "✗ "+v[0].replace("VERDICT:","").trim()+"\n\nEnter the odometer by hand above — mileage and MPG stay accurate.\n\n"
-        : "✗ Couldn't read the odometer.\n\nMake sure the van is fully on and the adapter is plugged in, then try again. Enter the odometer by hand above — mileage and MPG stay accurate.\n\n");
+    : "✗ Couldn't read the odometer with the current profile.\n\nRun the full Vehicle odometer test below to detect a method, or enter the odometer by hand above — mileage and MPG stay accurate.\n\n";
   $("obdLog").textContent = head + (r.log||"");
   $("obdLogCopy").hidden = false;
   refresh();
 }
 $("obdLogCopy").onclick=()=>{ A.copy($("obdLog").textContent||""); toast("Diagnostic log copied. Paste it into the chat."); };
+
+// ---- Vehicle odometer: full test, fine-tune, profiles ----
+let ODO_POLL=null, ODO_REPORT="", ODO_CONF_DASH="";
+function odoStartPoll(){ if(ODO_POLL) return; ODO_POLL=setInterval(odoTick,700); odoTick(); }
+function odoStopPoll(){ if(ODO_POLL){ clearInterval(ODO_POLL); ODO_POLL=null; } }
+function odoTick(){
+  let s; try{ s=JSON.parse(A.odoStatus()); }catch(e){ return; }
+  const running = s.doing && s.doing!=="NOTHING";
+  $("odoStopBtn").hidden=!running; $("odoTestBtn").disabled=running;
+  const icon={run:"⏳",ok:"✓",warn:"⚠",bad:"✗",skip:"–"};
+  $("odoSteps").innerHTML=(s.stepNames||[]).map((n,i)=>{ const st=(s.steps&&s.steps[i])||{}; const ic=icon[st.state]||"·"; return `<div style="font-size:13px">${ic} ${esc(n)}${st.note?` <span class="hint">— ${esc(st.note)}</span>`:""}</div>`; }).join("");
+  const o=s.outcome;
+  if(o){
+    let h=`<b>${esc(o.title)}</b><br><span class="hint">${esc(o.meaning)}</span>`;
+    if(o.next&&o.next.length) h+=`<ul class="ul" style="margin:6px 0">`+o.next.map(x=>`<li>${esc(x)}</li>`).join("")+`</ul>`;
+    $("odoResult").innerHTML=h; $("odoResultBtns").hidden=false; $("odoUseBtn").hidden=!o.canUse;
+  } else { $("odoResult").innerHTML=running?"<span class='hint'>Testing… keep the van running and parked.</span>":""; if(!s.drive) $("odoResultBtns").hidden=true; }
+  if(s.drive){ const d=s.drive; $("odoResult").innerHTML+=`<div style="margin-top:6px;font-weight:600">Drive check: ${fmtMi(d.miles||0)} mi · ${d.good}/${d.reads} reads${d.drops?`, ${d.drops} drop(s)`:""}${d.backwards?", went BACKWARDS":""}</div>`+(d.words?`<div class="hint">${esc(d.words)}</div>`:""); $("odoResultBtns").hidden=false; }
+  if(s.log){ $("odoLog").style.display="block"; $("odoLog").textContent=s.log; }
+  if(s.reports&&s.reports[0]) ODO_REPORT=s.reports[0].name;
+  renderOdoReports(s.reports||[]);
+  if(!running){ odoStopPoll(); renderProfiles(); }
+}
+$("odoTestBtn").onclick=()=>{ const why=A.odoCanTest(); if(why){ toast(why); return; } $("odoResult").innerHTML="<span class='hint'>Starting…</span>"; $("odoLog").style.display="none"; A.odoTest($("odoDash").value||""); odoStartPoll(); };
+$("odoStopBtn").onclick=()=>{ A.odoStop(); };
+$("odoUseBtn").onclick=()=>{ if(A.odoUse("My van")){ toast("Saved as the active profile. Confirm it against the dash below."); $("odoTune").open=true; renderProfiles(); } else toast("Couldn't save — run the test again."); };
+$("odoDriveBtn").onclick=()=>{ A.odoDrive(); toast("Drive check started — drive at least a mile."); odoStartPoll(); };
+$("odoReportBtn").onclick=()=>{ if(!ODO_REPORT){ toast("No report yet."); return; } A.copy(A.odoReport(ODO_REPORT)); toast("Report copied. Paste it into the chat."); };
+function renderOdoReports(list){ const el=$("odoReportList"); if(!el) return; el.innerHTML=list.length?list.map(r=>`<div class="row" style="margin-top:4px"><span class="hint" style="flex:1;min-width:0">${esc(r.name)}</span><button class="btn sec" style="width:auto;margin:0" onclick="A.copy(A.odoReport('${esc(r.name)}'));toast('Copied.')">Copy</button></div>`).join(""):'<span class="hint">No reports yet.</span>'; }
+
+$("odoTryBtn").onclick=()=>{ if(!A.odoTry($("odoCSetup").value||"",$("odoCReq").value||"")){ toast("Not allowed or no adapter. Reads use only services 01/09/22 and the standard AT setup."); return; } $("odoLog").style.display="block"; $("odoLog").textContent="Trying…"; odoStartPoll(); };
+$("odoExportBtn").onclick=()=>{ const ps=JSON.parse(A.profiles()); if(!ps.active){ toast("No active profile to export."); return; } const t=A.profileExport(ps.active); if(t){ A.copy(t); toast("Profile copied — paste it anywhere to back it up."); } };
+$("odoImportBtn").onclick=()=>{ const t=$("odoImport").value||""; if(!t.trim()){ toast("Paste a profile or recipe first."); return; } if(A.profileImport(t)){ $("odoImport").value=""; toast("Imported. Confirm it against the dash before it logs mileage."); renderProfiles(); } else toast("Couldn't read that profile."); };
+
+function odoMethodLabel(m){ if(!m) return "—"; const h=(m.setup||[]).find(x=>/^ATSH/i.test(x)); return `${m.request} ${h?("@"+h.slice(4)):""} · ${m.byteCount}B ${m.perKm==1?"km":("÷"+m.perKm)}`; }
+function renderProfiles(){
+  const el=$("odoProfiles"); if(!el) return; let ps; try{ ps=JSON.parse(A.profiles()); }catch(e){ return; }
+  if(!ps.list.length){ el.innerHTML='<span class="hint">No profile yet. Run the full test, then tap "Use this method".</span>'; return; }
+  el.innerHTML=ps.list.map(p=>{
+    const badge=p.verified?'<span style="color:var(--go,#1a7f37)">✓ confirmed</span>':'<span style="color:#b45309">needs dash confirm</span>';
+    return `<div style="border:1px solid var(--line);border-radius:8px;padding:8px;margin-top:6px">
+      <div class="row" style="align-items:center"><label style="flex:0 0 auto"><input type="radio" name="odoActive" ${p.active?"checked":""} onchange="A.profileActivate('${esc(p.id)}');renderProfiles();refresh()"></label>
+        <input type="text" value="${esc(p.name)}" onchange="odoEdit('${esc(p.id)}','name',this.value)" style="flex:1;min-width:0;font-weight:600">
+        <button class="btn sec" style="width:auto;margin:0" onclick="if(confirm('Delete this profile? Mileage logging stops if it was active.')){A.profileDelete('${esc(p.id)}');renderProfiles();refresh();}">Delete</button></div>
+      <div class="hint" style="margin-top:4px">${badge} · Main: ${esc(odoMethodLabel(p.main))}${p.backup?` · Backup: ${esc(odoMethodLabel(p.backup))}`:""}</div>
+      <div class="row" style="margin-top:4px">
+        <label class="hint" style="flex:1">Offset (mi)<input type="number" step="0.1" value="${p.offsetMi||0}" onchange="odoEdit('${esc(p.id)}','offsetMi',parseFloat(this.value)||0)" style="width:100%;box-sizing:border-box"></label>
+        <label class="hint" style="flex:1">Min secs between reads<input type="number" value="${p.minReadSec||20}" onchange="odoEdit('${esc(p.id)}','minReadSec',parseInt(this.value)||20)" style="width:100%;box-sizing:border-box"></label></div>
+      <div class="row" style="margin-top:4px;flex-wrap:wrap;gap:4px">
+        ${p.backup?`<button class="btn sec" style="width:auto;margin:0" onclick="odoSwap('${esc(p.id)}')">Swap main/backup</button>`:""}
+        ${p.hasDetected?`<button class="btn sec" style="width:auto;margin:0" onclick="if(A.profileResetDetected('${esc(p.id)}')){toast('Reset to detected.');renderProfiles();}">Reset to detected</button>`:""}
+        <button class="btn sec" style="width:auto;margin:0" onclick="if(A.profileUndo('${esc(p.id)}')){toast('Undone.');renderProfiles();}else toast('Nothing to undo.')">Undo last change</button></div>
+      <div class="row" style="margin-top:4px;align-items:center"><input type="text" inputmode="numeric" id="odoConf_${esc(p.id)}" placeholder="Dash odometer now" style="flex:1;min-width:0"><button class="btn" style="width:auto;margin:0" onclick="odoConfirmProfile('${esc(p.id)}')">Confirm vs dash</button></div>
+    </div>`;
+  }).join("");
+}
+function odoEdit(id,field,val){ const o={id:id}; o[field]=val; A.profileSave(JSON.stringify(o)); if(field!=="name") renderProfiles(); }
+function odoSwap(id){ const ps=JSON.parse(A.profiles()); const p=ps.list.find(x=>x.id===id); if(!p||!p.backup) return; A.profileSave(JSON.stringify({id:id,main:p.backup,backup:p.main})); toast("Swapped. Confirm against the dash."); renderProfiles(); }
+function odoConfirmProfile(id){ A.profileActivate(id); ODO_CONF_DASH=(($("odoConf_"+id)||{}).value)||""; toast("Reading the odometer…"); A.odoReadNow(); }
+function onOdoRead(r){
+  if(!r.ok){ toast("Couldn't read — make sure the van is on and the adapter is plugged in."); $("odoLog").style.display="block"; $("odoLog").textContent=r.log||""; return; }
+  const dash=parseFloat(String(ODO_CONF_DASH).replace(/[^0-9.]/g,"")), reading=r.miles;
+  if(isFinite(dash)&&dash>0){
+    if(Math.abs(reading-dash)<=Math.max(2,dash*0.001)){ if(A.odoConfirm(String(reading))){ toast(`Confirmed: ${fmtMi(reading)} mi. This profile now logs mileage.`); renderProfiles(); maybeStartFix(reading); } }
+    else toast(`Adapter read ${fmtMi(reading)} but you typed ${fmtMi(dash)} — they don't match. Pick another method or set an offset.`);
+  } else { toast(`Adapter reads ${fmtMi(reading)} mi. Type your dash reading to confirm.`); maybeStartFix(reading); }
+  refresh();
+}
+// Starting-mileage reconciliation (e.g. Companion holds 295 but the dash shows 4,850).
+function maybeStartFix(reading){
+  const st=S.settings||{}, base=st.odoBase?st.odoBase.mi:null;
+  if(base==null||!(reading>0)||Math.abs(reading-base)<Math.max(50,reading*0.02)){ $("odoStartFix").hidden=true; return; }
+  const R=Math.round(reading), B=Math.round(base);
+  $("odoStartFix").hidden=false;
+  $("odoStartFix").innerHTML=`<b>Starting mileage looks off.</b><br><span class="hint">Companion has <b>${B.toLocaleString()}</b> as this van's starting mileage, but the adapter/dash shows <b>${R.toLocaleString()}</b>.</span>
+    <div class="row" style="margin-top:6px"><button class="btn" style="width:auto;margin:0" onclick="A.setSetting('odoBase',JSON.stringify({mi:${R}}));$('odoStartFix').hidden=true;toast('Starting mileage updated to ${R.toLocaleString()}.');refresh();">Update to ${R.toLocaleString()}</button><button class="btn sec" style="width:auto;margin:0" onclick="$('odoStartFix').hidden=true">Keep ${B.toLocaleString()}</button></div>
+    <div class="hint" style="margin-top:6px">This only sets the starting number going forward. It isn't added to the drift history, and any days already logged from the old number are left exactly as they are.</div>`;
+}
+try{ renderProfiles(); const _s=JSON.parse(A.odoStatus()); if(_s.doing&&_s.doing!=="NOTHING") odoStartPoll(); }catch(e){}
 // Version line: "1.11.2.38" → "1.11.2 (build 38)"
 const verTxt=v=>{ const p=String(v||"").replace(/^v/,"").split("."); return p.length>3?`${p.slice(0,3).join(".")} (build ${p[3]})`:p.join("."); };
 let UPD_BUSY=false;

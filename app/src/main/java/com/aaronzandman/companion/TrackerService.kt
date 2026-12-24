@@ -152,8 +152,8 @@ class TrackerService : Service(), LocationListener {
             // Stamp the reading halfway through the read (it takes a few seconds), so its time matches the miles.
             try {
                 val t0 = System.currentTimeMillis(); DiagLog.w(this, "OBD", "odometer read starting (connects to the adapter)")
-                val mi = Obd.readMiles(this)
-                DiagLog.w(this, "OBD", "odometer read done in ${System.currentTimeMillis() - t0} ms: ${mi?.let { "%.1f mi".format(it) } ?: "no reading"}")
+                val mi = Obd.readForLog(this)   // only logs when the vehicle profile is confirmed against the dash
+                DiagLog.w(this, "OBD", "odometer read done in ${System.currentTimeMillis() - t0} ms: ${mi?.let { "%.1f mi".format(it) } ?: "no reading / unconfirmed profile"}")
                 mi?.let { Obd.record(this, (t0 + System.currentTimeMillis()) / 2, it) }
             } finally { odoBusy.set(false) }
         }.start()
