@@ -212,12 +212,16 @@ class MainActivity : Activity() {
 (function(){
   var base=location.origin;
   var CAP=window.__CAP||[], NET=window.__NET||[];
-  // Learn the REAL entity URL from what the app actually called (captured in any frame), so we re-pull the true
-  // endpoint fresh with a big page instead of only guessing. Fall back to the known guess.
-  var seen=[];
-  CAP.concat(NET).forEach(function(r){ var u=String(r.url||''); if(/ServiceOrder|ZPMFS.*Set|\/.*Set\b/i.test(u) && /odata/i.test(u)) seen.push(u.split('?')[0]); });
-  var urls=[]; seen.forEach(function(u){ if(urls.indexOf(u)<0) urls.push(u); });
+  // Learn the REAL service base from what the app actually called (the OrderSet data comes from a
+  // *_SRV service, fetched via a batch call), then re-pull OrderSet directly, fresh, with a big page.
+  var svc={};
+  CAP.concat(NET).forEach(function(r){ var u=String(r.url||''); var m=u.match(/^(https?:\/\/[^?]*?\/[A-Za-z0-9_]+_SRV)(\/|${'$'})/); if(m && /TECHNICIAN|SERVICE_TECH|PTS/i.test(m[1])) svc[m[1]]=1; });
+  var urls=[];
+  Object.keys(svc).forEach(function(b){ urls.push(b+"/OrderSet"); });
+  Object.keys(svc).forEach(function(b){ urls.push(b+"/ServiceOrderSet"); });
+  urls.push(base+"/publix/field_services/odata/ZPMPTS_TECHNICIAN_SRV/OrderSet");
   urls.push(base+"/sap/opu/odata/sap/ZPMFS_TECHNICIAN_SRV/ServiceOrderSet");
+  var uniq=[]; urls.forEach(function(u){ if(uniq.indexOf(u)<0) uniq.push(u); }); urls=uniq;
   var pages=[], cap=25, ui=0;
   function finish(){ try{ Cap.result(JSON.stringify({pages:pages,captures:CAP,net:NET,taps:window.__TAPS||[],src:window.__SRC||[],tried:urls,page:location.href})); }catch(e){} }
   function sep(u){ return u.indexOf('?')<0 ? '?' : '&'; }
@@ -310,6 +314,22 @@ class MainActivity : Activity() {
 <script>
 var ORDERS=[], WC={}, SEL={}, MINE={"CLT_20E":1,"CLT_20F":1}, assign="all", srcNote="";
 function gid(x){return document.getElementById(x);}
+// Orders arrive either as a plain OData JSON body OR inside a multipart batch response. This pulls the
+// OrderSet records out of both: brace-match each {"d":...} blob and read its results.
+function plain(d){ if(!d) return null; if(d.d&&d.d.results) return d.d.results; if(d.results) return d.results; if(Array.isArray(d)) return d; if(d.d&&d.d.OrderId) return [d.d]; return null; }
+function jsonFrom(text,start){ var depth=0,inStr=false,esc=false;
+  for(var i=start;i<text.length;i++){ var c=text[i];
+    if(inStr){ if(esc)esc=false; else if(c==='\\')esc=true; else if(c==='"')inStr=false; }
+    else { if(c==='"')inStr=true; else if(c==='{')depth++; else if(c==='}'){ depth--; if(depth===0) return {s:text.slice(start,i+1),end:i+1}; } } }
+  return null;
+}
+function extractResults(text){ if(!text) return [];
+  try{ var d=JSON.parse(text); var a=plain(d); if(a) return a; }catch(e){}
+  var out=[], idx=0, p;
+  while((p=text.indexOf('{"d":',idx))>=0){ var r=jsonFrom(text,p); if(!r){ idx=p+5; continue; } idx=r.end;
+    var o=null; try{ o=JSON.parse(r.s); }catch(e){} var a=plain(o); if(a&&a.length) out=out.concat(a); }
+  return out;
+}
 function load(){
   var all; try{ all=JSON.parse(Cap.data()); }catch(e){ gid("src").textContent="No data."; return; }
   var bodies=[];
@@ -317,9 +337,8 @@ function load(){
   if(all.direct&&all.direct.body) bodies.push({src:"direct feed",b:all.direct.body});
   (all.captures||[]).forEach(function(c){ if(c.body) bodies.push({src:"captured "+c.url,b:c.body}); });
   var seen={}, used="";
-  bodies.forEach(function(x){ var d; try{ d=JSON.parse(x.b); }catch(e){ return; }
-    var arr = d&&d.d&&d.d.results ? d.d.results : (Array.isArray(d)?d:(d&&d.results?d.results:null));
-    if(!arr) return;
+  bodies.forEach(function(x){ var arr=extractResults(x.b);
+    if(!arr||!arr.length) return;
     var n=0; arr.forEach(function(o){ if(o&&o.OrderId&&!seen[o.OrderId]){ seen[o.OrderId]=1; ORDERS.push(o); n++; } });
     if(n>0&&!used) used=x.src;
   });
