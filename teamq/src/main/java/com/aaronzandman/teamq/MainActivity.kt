@@ -180,14 +180,15 @@ class MainActivity : Activity() {
   function snap(win,doc,reason){ try{ var h=doc.documentElement.outerHTML||''; TOP.__SRC.push({t:Date.now(),reason:reason,url:href(win),title:doc.title,html:h.slice(0,150000)}); if(TOP.__SRC.length>10) TOP.__SRC.shift(); sv('capSRC',TOP.__SRC,10); }catch(e){} }
   function install(win,doc){
     try{ if(!win||!doc||win.__capIn) return; win.__capIn=1; }catch(e){ return; } // cross-origin access throws -> skip
-    try{ var of=win.fetch; if(of) win.fetch=function(){ var u=(arguments[0]&&arguments[0].url)||arguments[0]; var m=(arguments[1]&&arguments[1].method)||(arguments[0]&&arguments[0].method)||'GET'; var t0=Date.now();
-      return of.apply(this,arguments).then(function(r){ net({frame:href(win),type:'fetch',method:m,url:String(u),status:r.status,ms:Date.now()-t0}); if(keep(u)){ r.clone().text().then(function(t){ addBody(u,r.status,t); }).catch(function(){}); } return r; },
-        function(e){ net({frame:href(win),type:'fetch',method:m,url:String(u),error:String(e),ms:Date.now()-t0}); throw e; }); }; }catch(e){}
+    function rq(m,b){ return (m&&m!=='GET'&&typeof b==='string')?b.slice(0,8000):undefined; }
+    try{ var of=win.fetch; if(of) win.fetch=function(){ var u=(arguments[0]&&arguments[0].url)||arguments[0]; var m=(arguments[1]&&arguments[1].method)||(arguments[0]&&arguments[0].method)||'GET'; var rb=arguments[1]&&arguments[1].body; var t0=Date.now();
+      return of.apply(this,arguments).then(function(r){ net({frame:href(win),type:'fetch',method:m,url:String(u),status:r.status,ms:Date.now()-t0,req:rq(m,rb)}); if(keep(u)){ r.clone().text().then(function(t){ addBody(u,r.status,t); }).catch(function(){}); } return r; },
+        function(e){ net({frame:href(win),type:'fetch',method:m,url:String(u),error:String(e),ms:Date.now()-t0,req:rq(m,rb)}); throw e; }); }; }catch(e){}
     try{ var XP=win.XMLHttpRequest&&win.XMLHttpRequest.prototype; if(XP&&!XP.__capX){ XP.__capX=1; var ox=XP.open, os=XP.send;
       XP.open=function(m,u){ this.__u=u; this.__m=m; return ox.apply(this,arguments); };
-      XP.send=function(){ var x=this,t0=Date.now();
-        x.addEventListener('load',function(){ net({frame:href(win),type:'xhr',method:x.__m,url:String(x.__u),status:x.status,ms:Date.now()-t0}); if(keep(x.__u)) addBody(x.__u,x.status,x.responseText); });
-        x.addEventListener('error',function(){ net({frame:href(win),type:'xhr',method:x.__m,url:String(x.__u),error:'error',ms:Date.now()-t0}); });
+      XP.send=function(){ var x=this,t0=Date.now(),rb=arguments[0];
+        x.addEventListener('load',function(){ net({frame:href(win),type:'xhr',method:x.__m,url:String(x.__u),status:x.status,ms:Date.now()-t0,req:rq(x.__m,rb)}); if(keep(x.__u)) addBody(x.__u,x.status,x.responseText); });
+        x.addEventListener('error',function(){ net({frame:href(win),type:'xhr',method:x.__m,url:String(x.__u),error:'error',ms:Date.now()-t0,req:rq(x.__m,rb)}); });
         return os.apply(this,arguments); }; } }catch(e){}
     try{ win.addEventListener('hashchange',function(){ net({frame:href(win),type:'nav',url:href(win)}); }); }catch(e){}
     try{ var ps=win.history.pushState; win.history.pushState=function(){ var r=ps.apply(this,arguments); net({frame:href(win),type:'push',url:href(win)}); return r; }; }catch(e){}
@@ -309,7 +310,8 @@ class MainActivity : Activity() {
 </style></head><body>
 <div class="bar"><b>Team Queue</b> <span id="count" class="hint" style="color:#d7efe4"></span></div>
 <div class="wrap">
- <div id="wcs"></div>
+ <div id="teams"></div>
+ <div id="wcs" style="margin-top:8px"></div>
  <div style="margin-top:6px"><span class="chip" onclick="pick('all')">All centers</span><span class="chip" onclick="pick('mine')">My centers</span><span class="chip" onclick="pick('none')">Clear</span><span class="chip" onclick="saveMine()">★ Save shown as mine</span></div>
  <div id="stats" style="margin-top:8px"></div>
  <div style="margin-top:8px"><span class="chip on" id="vList" onclick="setView('list')">List</span><span class="chip" id="vTech" onclick="setView('tech')">By technician</span></div>
@@ -319,7 +321,7 @@ class MainActivity : Activity() {
  <div class="hint" id="src" style="margin-top:8px"></div>
 </div>
 <script>
-var ORDERS=[], WC={}, SEL={}, ST={}, STSEL={}, MINE={}, srcNote="";
+var ORDERS=[], WC={}, SEL={}, ST={}, STSEL={}, TM={}, TMSEL={}, TMK=[], MINE={}, srcNote="";
 try{ MINE=JSON.parse(Cap.getMine()||"{}")||{}; }catch(e){ MINE={}; }
 function gid(x){return document.getElementById(x);}
 // Orders arrive either as a plain OData JSON body OR inside a multipart batch response. This pulls the
@@ -352,18 +354,29 @@ function load(){
   });
   // Discover every work center / district present and show them ALL by default, so a newly added
   // district appears on its own and its calls are visible without tapping anything.
-  ORDERS.forEach(function(o){ var w=o.WorkCenter||"?"; WC[w]=(WC[w]||0)+1; var s=(o.StatusText||"?").trim()||"?"; ST[s]=(ST[s]||0)+1; });
-  // Auto-populate EVERY district found and show them all by default, wherever you are in the company — any
-  // new district appears on its own and ON. "My centers" is whatever you've saved, not a hardcoded guess.
+  ORDERS.forEach(function(o){ var w=o.WorkCenter||"?"; WC[w]=(WC[w]||0)+1; var s=(o.StatusText||"?").trim()||"?"; ST[s]=(ST[s]||0)+1; var t=teamKey(o); TM[t]=(TM[t]||0)+1; });
+  // Auto-populate EVERY team, district and status found and show them all by default, wherever you are in the
+  // company — anything new appears on its own and ON. "My centers" is whatever you've saved, not a guess.
+  Object.keys(TM).forEach(function(t){ TMSEL[t]=1; });
   Object.keys(WC).forEach(function(w){ SEL[w]=1; });
   Object.keys(ST).forEach(function(s){ STSEL[s]=1; });
   var pages=(all.pages||[]).length;
   var mineCount=ORDERS.filter(function(o){return MINE[o.WorkCenter];}).length;
   var tried=(all.tried||[]).join("  ");
-  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" team-queue orders across "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" feed page"+(pages>1?"s":"")+")"):"")+(Object.keys(MINE).length?(". In your saved centers: "+mineCount):". Tap your centers, then ★ Save shown as mine.")) : ("No order records yet. In SAP open Field Service, then the Team Queue tab so the list loads — THEN tap Pull. (Tried: "+tried+")");
-  renderChips(); renderStatus(); render();
+  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" orders · "+Object.keys(TM).length+" team"+(Object.keys(TM).length>1?"s":"")+" · "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" page"+(pages>1?"s":"")+")"):"")+(Object.keys(MINE).length?(". In your saved centers: "+mineCount):". Tap your centers, then ★ Save shown as mine.")) : ("No order records yet. In SAP open Field Service, then the Team Queue (or All Teams) tab so the list loads — THEN tap Pull. (Tried: "+tried+")");
+  renderTeams(); renderChips(); renderStatus(); render();
   gid("src").textContent = srcNote + (all.page?("  ·  "+all.page):"");
 }
+function teamKey(o){ return ((o.ServiceTeamName||o.ServiceTeam||"?")+"").trim()||"?"; }
+function renderTeams(){
+  TMK=Object.keys(TM).sort();
+  gid("teams").innerHTML = '<div class="hint">Teams found (tap to toggle):</div>'+TMK.map(function(t,i){
+    var on=TMSEL[t]?" on":"";
+    return '<span class="chip'+on+'" onclick="toggleTm(this,'+i+')">'+esc(t)+' ('+TM[t]+')</span>';
+  }).join("")+'<span class="chip" onclick="pickTm(1)">All teams</span><span class="chip" onclick="pickTm(0)">None</span>';
+}
+function toggleTm(el,i){ var t=TMK[i]; if(TMSEL[t]) delete TMSEL[t]; else TMSEL[t]=1; el.className="chip"+(TMSEL[t]?" on":""); render(); }
+function pickTm(on){ TMSEL={}; if(on) TMK.forEach(function(t){ TMSEL[t]=1; }); renderTeams(); render(); }
 function renderChips(){
   var keys=Object.keys(WC).sort();
   gid("wcs").innerHTML = '<div class="hint">Work centers found (tap to toggle). ★ = yours:</div>'+keys.map(function(w){
@@ -393,6 +406,7 @@ function saveMine(){
   renderChips(); render();
 }
 function match(o){
+  if(!TMSEL[teamKey(o)]) return false;
   if(!SEL[o.WorkCenter||"?"]) return false;
   if(!STSEL[(o.StatusText||"?").trim()||"?"]) return false;
   var q=(gid("q").value||"").toLowerCase(); if(!q) return true;
