@@ -13,6 +13,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -28,21 +29,33 @@ import java.io.File
 class MainActivity : Activity() {
 
     private val green = Color.parseColor("#1F6B4F")
+    private val red = Color.parseColor("#C0392B")
     private lateinit var web: WebView
     private lateinit var title: TextView
+    private lateinit var recBtn: Button
+    private var recording = false
     @Volatile private var lastRaw: String = ""
+    @Volatile private var savedPath: String = "[]"
     private val SAP = "https://flpassociateapps.publix.com/sap/bc/ui2/flp#ZFIELDTECH-monitor"
+    private fun prefs() = getSharedPreferences("teamq", Context.MODE_PRIVATE)
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.WHITE) }
 
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(green); setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        title = TextView(this).apply { text = "Team Queue"; setTextColor(Color.WHITE); textSize = 15f; setPadding(dp(4), 0, dp(8), 0) }
-        bar.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { gravity = android.view.Gravity.CENTER_VERTICAL })
-        bar.addView(barBtn("SAP") { showSap() })
-        bar.addView(barBtn("Pull team queue") { pull() })
+        savedPath = prefs().getString("path", "[]") ?: "[]"
+
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(green); setPadding(dp(10), dp(8), dp(10), dp(8)) }
+        title = TextView(this).apply { text = "Team Queue"; setTextColor(Color.WHITE); textSize = 15f }
+        bar.addView(title)
+        val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btns.addView(barBtn("SAP") { showSap() })
+        recBtn = barBtn("● Record path") { toggleRecord() }
+        btns.addView(recBtn)
+        btns.addView(barBtn("Auto-open") { autoOpen() })
+        btns.addView(barBtn("Pull") { pull() })
+        bar.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(btns); setPadding(0, dp(6), 0, 0) })
         root.addView(bar)
 
         web = WebView(this)
@@ -77,11 +90,42 @@ class MainActivity : Activity() {
         web.loadDataWithBaseURL("https://local.teamq/", RESULTS, "text/html", "utf-8", null)
     }
 
+    // Record the taps you make walking to the team queue, so Auto-open can replay them next time.
+    private fun toggleRecord() {
+        val u = web.url ?: ""
+        if (!u.startsWith("http")) { toast("Open SAP first, then record your walk to the team queue."); return }
+        if (!recording) {
+            recording = true
+            recBtn.text = "■ Stop & save"; recBtn.setTextColor(red)
+            web.evaluateJavascript("window.__TAPS=[];try{sessionStorage.setItem('capTaps','[]')}catch(e){}", null)
+            title.text = "Recording — tap through PTS Service Tech → Field Service → Team Queue"
+        } else {
+            recording = false
+            recBtn.text = "● Record path"; recBtn.setTextColor(green)
+            web.evaluateJavascript("Cap.savePath(JSON.stringify(window.__TAPS||[]))", null)
+        }
+    }
+    private fun autoOpen() {
+        val u = web.url ?: ""
+        if (!u.startsWith("http")) { showSap(); toast("Signing in first — tap Auto-open again once the home page loads."); return }
+        title.text = "Auto-opening the team queue…"
+        web.evaluateJavascript(REPLAY, null)
+    }
+
     inner class Bridge {
         @JavascriptInterface fun result(json: String) { lastRaw = json; runOnUiThread { showResults() } }
         @JavascriptInterface fun data(): String = lastRaw
         @JavascriptInterface fun openSap() = runOnUiThread { showSap() }
         @JavascriptInterface fun toast(msg: String) = runOnUiThread { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show() }
+        @JavascriptInterface fun savePath(json: String) = runOnUiThread {
+            savedPath = if (json.isBlank()) "[]" else json
+            prefs().edit().putString("path", savedPath).apply()
+            val n = Regex("\"text\"").findAll(savedPath).count()
+            Toast.makeText(this@MainActivity, if (n > 0) "Saved $n steps. Tap Auto-open next time." else "No taps captured — try again.", Toast.LENGTH_LONG).show()
+            title.text = "Team Queue"
+        }
+        @JavascriptInterface fun getPath(): String = savedPath
+        @JavascriptInterface fun autoPull() = runOnUiThread { pull() }
         @JavascriptInterface fun copy(text: String) = runOnUiThread {
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Team Queue", text))
             Toast.makeText(this@MainActivity, "Copied.", Toast.LENGTH_SHORT).show()
@@ -89,7 +133,9 @@ class MainActivity : Activity() {
         @JavascriptInterface fun shareRaw() = runOnUiThread {
             try {
                 val dir = File(filesDir, "exports").apply { mkdirs() }
-                val f = File(dir, "team-queue-capture.json"); f.writeText(lastRaw)
+                val cap = if (lastRaw.isBlank()) "null" else lastRaw
+                val path = if (savedPath.isBlank()) "[]" else savedPath
+                val f = File(dir, "team-queue-capture.json"); f.writeText("{\"capture\":$cap,\"path\":$path}")
                 val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.files", f)
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/json")
                     .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share the raw capture"))
@@ -106,17 +152,41 @@ class MainActivity : Activity() {
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
 
     companion object {
-        // Wrap fetch + XHR so the ZFIELDTECH app's own OData calls (incl. the real ServiceOrderSet) are captured.
+        // On every SAP page: capture (1) the data-bearing OData bodies, (2) the FULL network timeline of
+        // every request with method/status/timing, (3) navigation events, (4) your taps, and (5) a page-source
+        // snapshot at each tap. All persisted to sessionStorage so they survive SPA reloads. This is the record
+        // of exactly how you get to the team queue — the data to automate those steps and document the source.
         private const val INTERCEPTOR = """
-(function(){ if(window.__capInit) return; window.__capInit=1; window.__CAP=[];
+(function(){ if(window.__capInit) return; window.__capInit=1;
+  function ld(k,d){ try{ return JSON.parse(sessionStorage.getItem(k))||d; }catch(e){ return d; } }
+  function sv(k,v,n){ try{ sessionStorage.setItem(k,JSON.stringify(v.slice(-n))); }catch(e){} }
+  window.__CAP=ld('capCAP',[]); window.__NET=ld('capNET',[]); window.__TAPS=ld('capTAPS',[]); window.__SRC=ld('capSRC',[]);
   function keep(u){ return /odata|ZPMFS|ServiceOrder|TECHNICIAN/i.test(String(u||"")); }
-  function add(u,s,b){ try{ window.__CAP.push({url:String(u),status:s,body:String(b||"").slice(0,400000)}); if(window.__CAP.length>60) window.__CAP.shift(); }catch(e){} }
+  function net(r){ try{ r.t=Date.now(); r.hash=location.hash; window.__NET.push(r); if(window.__NET.length>400) window.__NET.shift(); sv('capNET',window.__NET,400); }catch(e){} }
+  function addBody(u,s,b){ try{ window.__CAP.push({url:String(u),status:s,body:String(b||"").slice(0,400000)}); if(window.__CAP.length>60) window.__CAP.shift(); sv('capCAP',window.__CAP,60); }catch(e){} }
   var of=window.fetch;
-  if(of) window.fetch=function(){ var u=(arguments[0]&&arguments[0].url)||arguments[0];
-    return of.apply(this,arguments).then(function(r){ if(keep(u)){ r.clone().text().then(function(t){ add(u,r.status,t); }).catch(function(){}); } return r; }); };
+  if(of) window.fetch=function(){ var u=(arguments[0]&&arguments[0].url)||arguments[0]; var m=(arguments[1]&&arguments[1].method)||(arguments[0]&&arguments[0].method)||'GET'; var t0=Date.now();
+    return of.apply(this,arguments).then(function(r){ net({type:'fetch',method:m,url:String(u),status:r.status,ms:Date.now()-t0}); if(keep(u)){ r.clone().text().then(function(t){ addBody(u,r.status,t); }).catch(function(){}); } return r; },
+      function(e){ net({type:'fetch',method:m,url:String(u),error:String(e),ms:Date.now()-t0}); throw e; }); };
   var ox=XMLHttpRequest.prototype.open, os=XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open=function(m,u){ this.__u=u; return ox.apply(this,arguments); };
-  XMLHttpRequest.prototype.send=function(){ var x=this; x.addEventListener("load",function(){ if(keep(x.__u)) add(x.__u,x.status,x.responseText); }); return os.apply(this,arguments); };
+  XMLHttpRequest.prototype.open=function(m,u){ this.__u=u; this.__m=m; return ox.apply(this,arguments); };
+  XMLHttpRequest.prototype.send=function(){ var x=this,t0=Date.now();
+    x.addEventListener('load',function(){ net({type:'xhr',method:x.__m,url:String(x.__u),status:x.status,ms:Date.now()-t0}); if(keep(x.__u)) addBody(x.__u,x.status,x.responseText); });
+    x.addEventListener('error',function(){ net({type:'xhr',method:x.__m,url:String(x.__u),error:'error',ms:Date.now()-t0}); });
+    return os.apply(this,arguments); };
+  net({type:'load',url:location.href,title:document.title});
+  window.addEventListener('hashchange',function(){ net({type:'nav',url:location.href,title:document.title}); });
+  try{ var ps=history.pushState; history.pushState=function(){ var r=ps.apply(this,arguments); net({type:'push',url:location.href}); return r; }; }catch(e){}
+  function snap(reason){ try{ var h=document.documentElement.outerHTML||''; window.__SRC.push({t:Date.now(),reason:reason,hash:location.hash,url:location.href,title:document.title,html:h.slice(0,150000)}); if(window.__SRC.length>8) window.__SRC.shift(); sv('capSRC',window.__SRC,8); }catch(e){} }
+  document.addEventListener('click',function(e){
+    var el=e.target, hit=(el&&el.closest)?el.closest('a,button,[role=button],[role=tab],[role=link],[role=listitem],li,.sapMBtn,.sapMITBItem,.sapMObjLItem,.sapUshellTile,.sapMGT,.sapMGTileContent'):null; hit=hit||el; if(!hit) return;
+    var text=((hit.innerText||hit.textContent||'')+'').trim().slice(0,80);
+    var cls=(hit.className&&hit.className.baseVal===undefined)?(''+hit.className):'';
+    window.__TAPS.push({t:Date.now(),hash:location.hash,url:location.href,text:text,aria:(hit.getAttribute&&hit.getAttribute('aria-label'))||'',role:(hit.getAttribute&&hit.getAttribute('role'))||'',id:hit.id||'',cls:cls.slice(0,160)});
+    if(window.__TAPS.length>80) window.__TAPS.shift(); sv('capTAPS',window.__TAPS,80);
+    setTimeout(function(){ snap('after-tap:'+text.slice(0,40)); },1200);
+  },true);
+  snap('init');
 })();
 """
 
@@ -127,7 +197,7 @@ class MainActivity : Activity() {
   var base=location.origin;
   var first=base+"/sap/opu/odata/sap/ZPMFS_TECHNICIAN_SRV/ServiceOrderSet?%24format=json&%24top=5000";
   var pages=[], cap=25;
-  function finish(){ try{ Cap.result(JSON.stringify({pages:pages,captures:window.__CAP||[],page:location.href})); }catch(e){} }
+  function finish(){ try{ Cap.result(JSON.stringify({pages:pages,captures:window.__CAP||[],net:window.__NET||[],taps:window.__TAPS||[],src:window.__SRC||[],page:location.href})); }catch(e){} }
   function go(url,n){
     fetch(url,{headers:{Accept:"application/json"},credentials:"include"})
       .then(function(r){ return r.text().then(function(t){
@@ -138,6 +208,41 @@ class MainActivity : Activity() {
       .catch(function(e){ pages.push({error:String(e)}); finish(); });
   }
   go(first,0);
+})();
+"""
+
+        // Replay the recorded walk: for each saved tap, find the control by its visible text (handles truncated
+        // labels like "Team Que..."), click it, wait for the page to settle, then the next — and pull at the end.
+        private const val REPLAY = """
+(function(){
+  var path; try{ path=JSON.parse(Cap.getPath()||'[]'); }catch(e){ path=[]; }
+  path=(path||[]).filter(function(s){ return s&&s.text&&(''+s.text).trim(); });
+  if(!path.length){ Cap.toast('No saved path yet — tap Record path, walk to the team queue, then Stop & save.'); return; }
+  function fire(el){ ['pointerover','pointerdown','mousedown','mouseup','click'].forEach(function(t){ try{ el.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window})); }catch(e){} }); try{ el.click(); }catch(e){} }
+  function find(T){
+    var base=(''+T).replace(/[.\u2026\s]+${'$'}/,'').trim(); if(!base) return null;
+    var nodes=document.querySelectorAll('a,button,[role=button],[role=tab],[role=link],[role=listitem],li,.sapMBtn,.sapMITBItem,.sapMObjLItem,.sapUshellTile,.sapMGT,.sapMGTileContent,span,div');
+    var best=null,bestN=1e9;
+    for(var i=0;i<nodes.length;i++){ var n=nodes[i]; if(n.offsetParent===null && n.getClientRects().length===0) continue;
+      var tx=((n.innerText||n.textContent||'')+'').trim(); if(!tx) continue;
+      if(tx===(''+T).trim() || tx.indexOf(base)===0 || base.indexOf(tx)===0){
+        var cnt=n.getElementsByTagName('*').length; if(cnt<bestN){ bestN=cnt; best=n; }
+      }
+    }
+    return best;
+  }
+  var i=0;
+  function step(){
+    if(i>=path.length){ Cap.toast('Reached the team queue. Pulling…'); setTimeout(function(){ Cap.autoPull(); },1600); return; }
+    var s=path[i], tries=0;
+    (function wait(){
+      var el=find(s.text);
+      if(el){ Cap.toast('Step '+(i+1)+': '+s.text); fire(el); i++; setTimeout(step,1700); return; }
+      if(++tries>44){ Cap.toast('Stopped: could not find "'+s.text+'" (step '+(i+1)+'). Do it by hand, then re-record.'); return; }
+      setTimeout(wait,250);
+    })();
+  }
+  step();
 })();
 """
 
