@@ -1038,19 +1038,30 @@ function mpgTrips(segs,live){
     } else { const pl=placeName(p.seg); if(pl&&(cur||leg.length)) closeLeg(pl,p.seg); if(pl) from=pl; }
   });
   if(cur||leg.length) closeLeg(live?"(still driving)":"End of day");   // no arrival recorded: still loggable
-  // whole-mile odometers, chained so each trip starts where the last one ended
-  let prevEnd=null;
-  trips.forEach(t=>{
+  // whole-mile odometers, chained so each trip starts where the last one ended.
+  // Reposition / lunch rule: a leg the van moved ≤1.9 mi (and ≤2 odometer mi) isn't its own trip —
+  // its mileage rolls into the NEXT leg. The odometer chain carries the miles, so none are lost.
+  const REPO_MAX=1.9;
+  let prevEnd=null, carryStart=null, carryTime=null;
+  const out=[];
+  trips.forEach((t,idx)=>{
     const a=odoEstimate(t.start), b=odoEstimate(t.end);
     let s=prevEnd!==null?prevEnd:(a?Math.round(a.v):null);
     let e=b?Math.round(b.v):(s!==null?s+Math.round(t.miles):null);
     if(s!==null&&e!==null&&e<s) e=s;
+    const mi=(s!==null&&e!==null)?e-s:Math.round(t.miles);
+    prevEnd=e;
+    const isLast=idx===trips.length-1;
+    const shortMove=(t.miles||0)<=REPO_MAX && (mi===null||mi<=2);
+    if(shortMove && !isLast){ if(carryStart===null){ carryStart=s; carryTime=t.start; } return; }   // fold into the next leg
+    if(carryStart!==null){ s=carryStart; t.start=carryTime; carryStart=null; carryTime=null; }       // absorb the carried short legs
     t.startOdo=s; t.endOdo=e; t.adapter=!!(b&&b.src==="adapter"); t.mi=(s!==null&&e!==null)?e-s:Math.round(t.miles);
-    t.purpose=`${t.toNum||t.to}`+(t.part?` (${t.part})`:"");   // MPG description: store number you arrived at (+ its tickets)   // MPG description: just where you arrived (+ its tickets below)
+    t.purpose=`${t.toNum||t.to}`+(t.part?` (${t.part})`:"");   // MPG description: store number you arrived at (+ its tickets below)
     if(t.tickets&&t.tickets.length){ const withT=`${t.purpose} #${t.tickets.join(" #")}`; if(withT.length<=100) t.purpose=withT; else { const one=`${t.purpose} #${t.tickets[0]} +${t.tickets.length-1}`; if(one.length<=100) t.purpose=one; } }
-    t.purpose=t.purpose.slice(0,100); t.key=dayKey(t.start)+"@"+t.start; prevEnd=e;
+    t.purpose=t.purpose.slice(0,100); t.key=dayKey(t.start)+"@"+t.start;
+    out.push(t);
   });
-  return trips;
+  return out;
 }
 function renderMpg(){
   const sel=$("mpgDay"), keep=$("mailDay").value||sel.value;   // one Day picker (End of day card) drives both
