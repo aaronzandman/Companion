@@ -213,37 +213,45 @@ class MainActivity : Activity() {
 })();
 """
 
-        // Pull the WHOLE feed: no server filter, follow OData __next paging to the end (nothing capped),
-        // and also return whatever the page itself captured. URL-encoded %24 avoids Kotlin template issues.
+        // Pull EVERY team, always: find the service base, enumerate all teams (ServiceTeamSet, plus any team
+        // ids seen in captures), then fetch OrderSet unfiltered AND per-team, following __next paging, merging
+        // everything. The user narrows by team/center/status afterward. %24 avoids Kotlin template issues.
         private const val PULL = """
 (function(){
   var base=location.origin;
   var CAP=window.__CAP||[], NET=window.__NET||[];
-  // Learn the REAL service base from what the app actually called (the OrderSet data comes from a
-  // *_SRV service, fetched via a batch call), then re-pull OrderSet directly, fresh, with a big page.
   var svc={};
   CAP.concat(NET).forEach(function(r){ var u=String(r.url||''); var m=u.match(/^(https?:\/\/[^?]*?\/[A-Za-z0-9_]+_SRV)(\/|${'$'})/); if(m && /TECHNICIAN|SERVICE_TECH|PTS/i.test(m[1])) svc[m[1]]=1; });
-  var urls=[];
-  Object.keys(svc).forEach(function(b){ urls.push(b+"/OrderSet"); });
-  Object.keys(svc).forEach(function(b){ urls.push(b+"/ServiceOrderSet"); });
-  urls.push(base+"/publix/field_services/odata/ZPMPTS_TECHNICIAN_SRV/OrderSet");
-  urls.push(base+"/sap/opu/odata/sap/ZPMFS_TECHNICIAN_SRV/ServiceOrderSet");
-  var uniq=[]; urls.forEach(function(u){ if(uniq.indexOf(u)<0) uniq.push(u); }); urls=uniq;
-  var pages=[], cap=25, ui=0;
-  function finish(){ try{ Cap.result(JSON.stringify({pages:pages,captures:CAP,net:NET,taps:window.__TAPS||[],src:window.__SRC||[],tried:urls,page:location.href})); }catch(e){} }
-  function sep(u){ return u.indexOf('?')<0 ? '?' : '&'; }
-  function go(url,n){
+  var bases=Object.keys(svc); if(!bases.length) bases=[base+"/publix/field_services/odata/ZPMPTS_TECHNICIAN_SRV"];
+  var SB=bases[0]; bases.forEach(function(b){ if(/ZPMPTS/i.test(b)) SB=b; });
+  var pages=[], cap=25, teamsBody=null;
+  function finish(){ try{ Cap.result(JSON.stringify({pages:pages,captures:CAP,net:NET,taps:window.__TAPS||[],src:window.__SRC||[],teams:teamsBody,base:SB,page:location.href})); }catch(e){} }
+  function orderUrl(f){ return SB+"/OrderSet?%24format=json&%24top=5000"+(f?("&%24filter="+encodeURIComponent(f)):""); }
+  function paged(url,n,done){
     fetch(url,{headers:{Accept:"application/json"},credentials:"include"})
       .then(function(r){ return r.text().then(function(t){
         pages.push({url:r.url,status:r.status,body:t.slice(0,800000)});
-        var ok=false,nx=null; try{ var d=JSON.parse(t); ok=d&&d.d&&(d.d.results||d.d.__next); nx=d&&d.d&&d.d.__next; }catch(e){}
-        if(nx&&n<cap){ if(String(nx).indexOf("http")!==0) nx=base+(String(nx).charAt(0)==="/"?"":"/")+nx; go(nx,n+1); return; }
-        if(!ok && ui<urls.length-1){ ui++; go(urls[ui]+sep(urls[ui])+"%24format=json&%24top=5000",0); return; }
-        finish();
+        var nx=null; try{ var d=JSON.parse(t); nx=d&&d.d&&d.d.__next; }catch(e){}
+        if(nx&&n<cap){ if(String(nx).indexOf("http")!==0) nx=base+(String(nx).charAt(0)==="/"?"":"/")+nx; paged(nx,n+1,done); } else done();
       }); })
-      .catch(function(e){ pages.push({url:url,error:String(e)}); if(ui<urls.length-1){ ui++; go(urls[ui]+sep(urls[ui])+"%24format=json&%24top=5000",0); } else finish(); });
+      .catch(function(e){ pages.push({url:url,error:String(e)}); done(); });
   }
-  go(urls[0]+sep(urls[0])+"%24format=json&%24top=5000",0);
+  function queueRun(q,i){ if(i>=q.length){ finish(); return; } paged(q[i],0,function(){ queueRun(q,i+1); }); }
+  function idsFromCaptures(){ var ids={}; CAP.forEach(function(c){ var b=String(c.body||''); var re=/"ServiceTeam(?:Id)?":"?([0-9]{2,})/g,m; while((m=re.exec(b))){ ids[m[1]]=1; } }); return Object.keys(ids); }
+  function build(ids){
+    var q=[orderUrl("")]; // unfiltered first (may already return every team)
+    ids.forEach(function(id){ q.push(orderUrl("ServiceTeam eq '"+id+"'")); });
+    queueRun(q,0);
+  }
+  // Enumerate all teams, then sweep.
+  fetch(SB+"/ServiceTeamSet?%24format=json&%24top=500",{headers:{Accept:"application/json"},credentials:"include"})
+    .then(function(r){ return r.text(); })
+    .then(function(t){ teamsBody=t.slice(0,200000); var ids={};
+      try{ var d=JSON.parse(t); var rows=(d&&d.d&&d.d.results)||[]; rows.forEach(function(x){ var id=x.ServiceTeamId||x.ServiceTeam||x.Id; if(id) ids[String(id)]=1; }); }catch(e){}
+      idsFromCaptures().forEach(function(id){ ids[id]=1; });
+      build(Object.keys(ids));
+    })
+    .catch(function(e){ teamsBody="ERR:"+String(e); build(idsFromCaptures()); });
 })();
 """
 
@@ -362,8 +370,8 @@ function load(){
   Object.keys(ST).forEach(function(s){ STSEL[s]=1; });
   var pages=(all.pages||[]).length;
   var mineCount=ORDERS.filter(function(o){return MINE[o.WorkCenter];}).length;
-  var tried=(all.tried||[]).join("  ");
-  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" orders · "+Object.keys(TM).length+" team"+(Object.keys(TM).length>1?"s":"")+" · "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" page"+(pages>1?"s":"")+")"):"")+(Object.keys(MINE).length?(". In your saved centers: "+mineCount):". Tap your centers, then ★ Save shown as mine.")) : ("No order records yet. In SAP open Field Service, then the Team Queue (or All Teams) tab so the list loads — THEN tap Pull. (Tried: "+tried+")");
+  var baseNote=all.base?(" · "+all.base):"";
+  srcNote = ORDERS.length? ("Loaded "+ORDERS.length+" orders · "+Object.keys(TM).length+" team"+(Object.keys(TM).length>1?"s":"")+" · "+Object.keys(WC).length+" work centers"+(pages?(" ("+pages+" page"+(pages>1?"s":"")+")"):"")+(Object.keys(MINE).length?(". In your saved centers: "+mineCount):". Tap your centers, then ★ Save shown as mine.")) : ("No order records yet. In SAP open Field Service, then the Team Queue (or All Teams) tab so the list loads — THEN tap Pull."+baseNote);
   renderTeams(); renderChips(); renderStatus(); render();
   gid("src").textContent = srcNote + (all.page?("  ·  "+all.page):"");
 }
