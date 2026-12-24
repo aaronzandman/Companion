@@ -224,27 +224,30 @@ class MainActivity : Activity() {
   CAP.concat(NET).forEach(function(r){ var u=String(r.url||''); var m=u.match(/^(https?:\/\/[^?]*?\/[A-Za-z0-9_]+_SRV)(\/|${'$'})/); if(m && /TECHNICIAN|SERVICE_TECH|PTS/i.test(m[1])) svc[m[1]]=1; });
   var bases=Object.keys(svc); if(!bases.length) bases=[base+"/publix/field_services/odata/ZPMPTS_TECHNICIAN_SRV"];
   var SB=bases[0]; bases.forEach(function(b){ if(/ZPMPTS/i.test(b)) SB=b; });
-  var pages=[], cap=25, teamsBody=null;
-  function finish(){ try{ Cap.result(JSON.stringify({pages:pages,captures:CAP,net:NET,taps:window.__TAPS||[],src:window.__SRC||[],teams:teamsBody,base:SB,page:location.href})); }catch(e){} }
+  var pages=[], cap=25, teamsBody=null, finished=false;
+  function finish(){ if(finished) return; finished=true; try{ Cap.result(JSON.stringify({pages:pages,captures:CAP,net:NET,taps:window.__TAPS||[],src:window.__SRC||[],teams:teamsBody,base:SB,page:location.href})); }catch(e){} }
+  setTimeout(finish, 28000); // hard watchdog: never get stuck — captures already hold the loaded data
+  function tfetch(url,ms){ var ac=('AbortController' in window)?new AbortController():null; var to=setTimeout(function(){ try{ ac&&ac.abort(); }catch(e){} }, ms||10000);
+    return fetch(url,{headers:{Accept:"application/json"},credentials:"include",signal:ac?ac.signal:undefined}).then(function(r){ clearTimeout(to); return r; }, function(e){ clearTimeout(to); throw e; }); }
   function orderUrl(f){ return SB+"/OrderSet?%24format=json&%24top=5000"+(f?("&%24filter="+encodeURIComponent(f)):""); }
   function paged(url,n,done){
-    fetch(url,{headers:{Accept:"application/json"},credentials:"include"})
-      .then(function(r){ return r.text().then(function(t){
+    if(finished) return;
+    tfetch(url).then(function(r){ return r.text().then(function(t){
         pages.push({url:r.url,status:r.status,body:t.slice(0,800000)});
         var nx=null; try{ var d=JSON.parse(t); nx=d&&d.d&&d.d.__next; }catch(e){}
         if(nx&&n<cap){ if(String(nx).indexOf("http")!==0) nx=base+(String(nx).charAt(0)==="/"?"":"/")+nx; paged(nx,n+1,done); } else done();
       }); })
       .catch(function(e){ pages.push({url:url,error:String(e)}); done(); });
   }
-  function queueRun(q,i){ if(i>=q.length){ finish(); return; } paged(q[i],0,function(){ queueRun(q,i+1); }); }
+  function queueRun(q,i){ if(finished) return; if(i>=q.length){ finish(); return; } paged(q[i],0,function(){ queueRun(q,i+1); }); }
   function idsFromCaptures(){ var ids={}; CAP.forEach(function(c){ var b=String(c.body||''); var re=/"ServiceTeam(?:Id)?":"?([0-9]{2,})/g,m; while((m=re.exec(b))){ ids[m[1]]=1; } }); return Object.keys(ids); }
   function build(ids){
     var q=[orderUrl("")]; // unfiltered first (may already return every team)
-    ids.forEach(function(id){ q.push(orderUrl("ServiceTeam eq '"+id+"'")); });
+    ids.slice(0,40).forEach(function(id){ q.push(orderUrl("ServiceTeam eq '"+id+"'")); });
     queueRun(q,0);
   }
-  // Enumerate all teams, then sweep.
-  fetch(SB+"/ServiceTeamSet?%24format=json&%24top=500",{headers:{Accept:"application/json"},credentials:"include"})
+  // Enumerate all teams, then sweep. ServiceTeamSet is best-effort; if it stalls, the watchdog + captures win.
+  tfetch(SB+"/ServiceTeamSet?%24format=json&%24top=500",8000)
     .then(function(r){ return r.text(); })
     .then(function(t){ teamsBody=t.slice(0,200000); var ids={};
       try{ var d=JSON.parse(t); var rows=(d&&d.d&&d.d.results)||[]; rows.forEach(function(x){ var id=x.ServiceTeamId||x.ServiceTeam||x.Id; if(id) ids[String(id)]=1; }); }catch(e){}
