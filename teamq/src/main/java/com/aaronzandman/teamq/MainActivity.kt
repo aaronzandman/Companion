@@ -268,41 +268,42 @@ class MainActivity : Activity() {
 })();
 """
 
-        // Replay the recorded walk: for each saved tap, find the control by its visible text (handles truncated
-        // labels like "Team Que..."), click it, wait for the page to settle, then the next — and pull at the end.
+        // Auto-open the team queue by TEXT — no recording needed. Walk a default path of labels
+        // (Field Service -> Team Queue), finding each control across every frame by its visible text (handles
+        // truncation like "Team Que..."), clicking it, waiting to settle. Steps already past are skipped; only
+        // the final "Team" tab must be found. Then pull. A saved recorded path, if any, overrides the default.
         private const val REPLAY = """
 (function(){
-  var path; try{ path=JSON.parse(Cap.getPath()||'[]'); }catch(e){ path=[]; }
-  path=(path||[]).filter(function(s){ return s&&s.text&&(''+s.text).trim(); });
-  if(!path.length){ Cap.toast('No saved path yet — tap Record path, walk to the team queue, then Stop & save.'); return; }
-  function fire(el){ ['pointerover','pointerdown','mousedown','mouseup','click'].forEach(function(t){ try{ el.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window})); }catch(e){} }); try{ el.click(); }catch(e){} }
+  var DEFAULT=["Field Service","Team Que"];
+  var targets=DEFAULT;
+  try{ var p=JSON.parse(Cap.getPath()||'[]'); p=(p||[]).map(function(s){ return s&&s.text; }).filter(function(x){ return x&&(''+x).trim(); }); if(p.length) targets=p; }catch(e){}
+  function fire(el){ ['pointerover','pointerenter','pointerdown','mousedown','mouseup','click'].forEach(function(t){ try{ el.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window})); }catch(e){} }); try{ el.click(); }catch(e){} }
   var SEL='a,button,[role=button],[role=tab],[role=link],[role=listitem],li,.sapMBtn,.sapMITBItem,.sapMObjLItem,.sapUshellTile,.sapMGT,.sapMGTileContent,span,div';
-  function docs(d,depth,out){ if(!d||depth>4) return; out.push(d);
+  function docs(d,depth,out){ if(!d||depth>5) return; out.push(d);
     var fr; try{ fr=d.querySelectorAll('iframe,frame'); }catch(e){ return; }
     for(var i=0;i<fr.length;i++){ try{ var cd=fr[i].contentDocument||(fr[i].contentWindow&&fr[i].contentWindow.document); if(cd) docs(cd,depth+1,out); }catch(e){} }
   }
   function find(T){
-    var base=(''+T).replace(/[.\u2026\s]+${'$'}/,'').trim(); if(!base) return null;
+    var base=(''+T).replace(/[.\u2026\s]+${'$'}/,'').trim().toLowerCase(); if(!base) return null;
     var ds=[]; docs(document,0,ds);
     var best=null,bestN=1e9;
     for(var k=0;k<ds.length;k++){ var nodes; try{ nodes=ds[k].querySelectorAll(SEL); }catch(e){ continue; }
       for(var i=0;i<nodes.length;i++){ var n=nodes[i]; try{ if(n.offsetParent===null && n.getClientRects().length===0) continue; }catch(e){}
-        var tx=((n.innerText||n.textContent||'')+'').trim(); if(!tx) continue;
-        if(tx===(''+T).trim() || tx.indexOf(base)===0 || base.indexOf(tx)===0){
-          var cnt=n.getElementsByTagName('*').length; if(cnt<bestN){ bestN=cnt; best=n; }
-        }
+        var tx=((n.innerText||n.textContent||'')+'').trim().toLowerCase(); if(!tx||tx.length>60) continue;
+        var hit = (tx===base) || (tx.indexOf(base)===0) || (base.indexOf(tx)===0) || (base.length>=4 && tx.indexOf(base)>=0);
+        if(hit){ var cnt=n.getElementsByTagName('*').length; if(cnt<bestN){ bestN=cnt; best=n; } }
       }
     }
     return best;
   }
-  var i=0;
+  var i=0, clickedAny=false;
   function step(){
-    if(i>=path.length){ Cap.toast('Reached the team queue. Pulling…'); setTimeout(function(){ Cap.autoPull(); },1600); return; }
-    var s=path[i], tries=0;
+    if(i>=targets.length){ Cap.toast(clickedAny?'Team queue open — pulling…':'Already here — pulling…'); setTimeout(function(){ Cap.autoPull(); },1800); return; }
+    var t=targets[i], last=(i===targets.length-1), tries=0, max=last?52:18;
     (function wait(){
-      var el=find(s.text);
-      if(el){ Cap.toast('Step '+(i+1)+': '+s.text); fire(el); i++; setTimeout(step,1700); return; }
-      if(++tries>44){ Cap.toast('Stopped: could not find "'+s.text+'" (step '+(i+1)+'). Do it by hand, then re-record.'); return; }
+      var el=find(t);
+      if(el){ Cap.toast('→ '+t); fire(el); clickedAny=true; i++; setTimeout(step, last?2200:2000); return; }
+      if(++tries>max){ if(last){ Cap.toast('Could not find the "'+t+'" tab. Open it by hand once, then Pull.'); } else { i++; setTimeout(step,80); } return; } // skip a step already past
       setTimeout(wait,250);
     })();
   }
