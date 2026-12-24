@@ -1,0 +1,6 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- an OBD plug with a check mark under it -->
+    <path android:fillColor="#FFFFFF" android:pathData="M32,34h44c2,0 3,1.500 2.500,3.500l-4,15c-0.500,1.800 -1.800,2.500 -3.500,2.500h-34c-1.700,0 -3,-0.700 -3.500,-2.500l-4,-15C29,35.500 30,34 32,34z"/>
+    <path android:fillColor="#1B6E3C" android:pathData="M39,40h4v4h-4zM47,40h4v4h-4zM55,40h4v4h-4zM63,40h4v4h-4zM41,47h4v4h-4zM49,47h4v4h-4zM57,47h4v4h-4z"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M42,68l8,8l16,-15"/>
+</vector>
