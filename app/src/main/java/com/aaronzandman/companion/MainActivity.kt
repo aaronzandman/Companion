@@ -346,6 +346,7 @@ class MainActivity : Activity() {
                     .put("types", JSONArray(Sap.types(c).toList()))
                     .put("seenDist", Sap.seenDistricts(c))
                     .put("seenTypes", JSONArray(Store.get(c, "sapSeenTypes", "").split(",").filter { it.isNotBlank() }))
+                    .put("autoPath", Sap.autoPathRaw(c))
                     .put("autoSms", Store.get(c, "sapAutoSms", "1") == "1"))
                 .put("today", Tracker.today(c))
                 .put("segments", Store.segments(c))
@@ -913,6 +914,7 @@ class MainActivity : Activity() {
             }
             if (key == "odoDrift") { Store.put(this@MainActivity, key, value.take(4000)); return }   // how far off the virtual odometer was at each weekly check
             if (key == "oilInterval") { value.toIntOrNull()?.takeIf { it in 1000..20000 }?.let { Store.put(this@MainActivity, key, it.toString()) }; return }
+            if (key == "sapAutoPath") { Store.put(this@MainActivity, key, value.take(300)); return }
             if (key == "workEmail") { if (value.isEmpty() || EMAIL.matches(value.trim())) Store.put(this@MainActivity, key, value.trim()); return }
             if (key in setOf("edition", "radius", "senderFilter", "smsOn", "autoEmail", "autoPlanner", "autoAddPlanner", "autoStartBt", "autoStartAddr", "autoStartName", "autoEndHome", "autoBtDrive", "autoBoot", "standby", "vanWatch", "vanAclAddr", "vanAclName", "dayToast", "vanHold", "sapDistricts", "sapTypes", "sapAutoSms", "sapUrl")) {
                 Store.put(this@MainActivity, key, value.take(80))

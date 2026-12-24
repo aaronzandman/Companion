@@ -29,6 +29,11 @@ object Sap {
     fun districts(c: Context) = Store.get(c, "sapDistricts", "").split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     fun types(c: Context) = Store.get(c, "sapTypes", "ZSM4").split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
+    /** The labels Auto-open searches for and taps, in order, to reach the team call list. User-editable in Settings. */
+    const val DEFAULT_PATH = "PTS Service Tech, Field Service, Team Queue"
+    fun autoPathRaw(c: Context) = Store.get(c, "sapAutoPath", "").ifBlank { DEFAULT_PATH }
+    fun autoPath(c: Context) = autoPathRaw(c).split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
     /** Short district label from a Work Center code, e.g. "CLT_20E" → "20E". */
     fun districtOf(workCenter: String) = workCenter.substringAfterLast('_').ifBlank { workCenter }
 

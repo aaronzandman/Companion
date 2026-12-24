@@ -178,6 +178,11 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
   <section id="texts" class="on">
     <div class="warn" id="smsWarn" hidden></div>
     <div class="card">
+      <h2>SAP call list</h2>
+      <div class="hint" id="sapTopHint">Pull your current calls straight from SAP. Sign in once; it opens your team call list and imports automatically.</div>
+      <button class="btn" id="sapTopOpen" style="margin-top:8px">📋 Pull from SAP</button>
+    </div>
+    <div class="card">
       <h2>Dispatch texts</h2>
       <div class="hint">Calls from your dispatch texts appear here automatically. Only texts in the dispatch format are read; everything else is ignored.</div>
       <div class="row"><button class="btn sec" id="scanBtn">Check last 7 days</button><button class="btn sec" id="selNew">Select new</button></div>
@@ -270,6 +275,10 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
         <details style="margin-top:6px"><summary class="hint" style="cursor:pointer">SAP web address</summary>
           <div class="row" style="gap:6px;align-items:center;margin-top:4px"><input type="text" id="sapUrl" style="flex:1;min-width:0" placeholder="SAP / Fiori address"><button class="btn sec" id="sapUrlSave" style="width:auto;margin:0;padding:8px 12px">Save</button></div>
           <div class="hint" style="margin-top:2px">Default is the Publix mobile SAP launchpad. Change it only if yours differs.</div></details>
+        <details style="margin-top:6px"><summary class="hint" style="cursor:pointer">Auto-open steps (what to tap, in order)</summary>
+          <div class="hint" style="margin-top:4px">Import taps these buttons/tabs by name to reach your call list — one per line, in order. The app matches each by its visible text (even when shortened, like “Team Que…”). Edit if your menu names differ.</div>
+          <textarea id="sapAutoPath" rows="3" style="width:100%;box-sizing:border-box;margin-top:4px;font:13px system-ui" placeholder="PTS Service Tech&#10;Field Service&#10;Team Queue"></textarea>
+          <div class="row" style="gap:6px;margin-top:4px"><button class="btn sec" id="sapPathSave" style="width:auto;margin:0;padding:8px 12px">Save steps</button><button class="btn sec" id="sapPathReset" style="width:auto;margin:0;padding:8px 12px">Reset to default</button></div></details>
         <button class="btn" id="sapOpen" style="margin-top:6px">Open SAP import</button></div>
       <div class="set" style="display:block;padding:12px 0;border-top:1px solid var(--line)"><b>Past dispatch texts</b>
         <div class="hint" id="importHint"></div>
@@ -1281,10 +1290,15 @@ function renderSap(){ const sp=S.sap||{}; const dsel=new Set(sp.districts||[]), 
   const types=[...new Set([...Object.keys(SAP_TYPE_NAMES),...(sp.seenTypes||[])])];
   types.forEach(t=>tt.appendChild(chip(`${t}${SAP_TYPE_NAMES[t]?" · "+SAP_TYPE_NAMES[t]:""}`,tsel.has(t),()=>{ tsel.has(t)?tsel.delete(t):tsel.add(t); A.setSetting("sapTypes",[...tsel].join(",")); refresh(); })));
   if(document.activeElement!==$("sapUrl")) $("sapUrl").value=sp.url||"";
+  if(document.activeElement!==$("sapAutoPath")) $("sapAutoPath").value=(sp.autoPath||"").split(",").map(s=>s.trim()).filter(Boolean).join("\n");
   $("sapHint").textContent = sp.lastImport ? `Last SAP import ${when(sp.lastImport)}. Pulls full descriptions and real dates; stays on this phone.` : "Sign in once; SAP becomes your call list — it replaces everything with your current SAP calls (completed ones drop off). Stays on this phone.";
+  const stop=$("sapTopHint"); if(stop) stop.textContent = sp.lastImport ? `Last pulled ${when(sp.lastImport)}. Tap to refresh your calls from SAP.` : "Pull your current calls straight from SAP. Sign in once; it opens your team call list and imports automatically.";
 }
 $("sapUrlSave").onclick=()=>{ A.setSetting("sapUrl",$("sapUrl").value.trim()); toast("SAP address saved."); refresh(); };
+$("sapPathSave").onclick=()=>{ const p=$("sapAutoPath").value.split("\n").map(s=>s.trim()).filter(Boolean).join(", "); A.setSetting("sapAutoPath",p); toast("Auto-open steps saved."); refresh(); };
+$("sapPathReset").onclick=()=>{ A.setSetting("sapAutoPath",""); toast("Reset to default steps."); refresh(); };
 $("sapOpen").onclick=()=>{ track("sap-open"); A.openSap(); };
+$("sapTopOpen").onclick=()=>{ track("sap-open-top"); A.openSap(); };
 $("sapAutoSms").onchange=e=>{ A.setSetting("sapAutoSms",e.target.checked?"1":"0"); refresh(); };
 $("vanHold").onchange=e=>{ A.setSetting("vanHold",e.target.checked?"1":"0"); track(e.target.checked?"van-hold-on":"van-hold-off"); if(e.target.checked) toast("Companion will connect to the vLinker when your van checks in."); refresh(); };
 function renderDiag(){ const st=S.settings||{}, on=!!st.diagRec;

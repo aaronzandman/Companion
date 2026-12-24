@@ -93,8 +93,9 @@ class SapActivity : Activity() {
         mode = Mode.IMPORTING
         if (!web.url.orEmpty().contains("ZFIELDTECH")) web.loadUrl(base() + Sap.MONITOR)
         runOnUiThread { bigBtn.text = "Loading team calls…"; updateStatus() }
-        // The app loads async; keep nudging the Team Queue tile until the data arrives.
-        for (d in longArrayOf(1500, 3000, 5000, 8000, 12000)) h.postDelayed({ web.evaluateJavascript(AUTO, null) }, d)
+        // The app loads async; keep nudging the auto-open path (searches every frame by text) until data arrives.
+        val js = autoJs()
+        for (d in longArrayOf(1500, 3000, 5000, 8000, 12000)) h.postDelayed({ web.evaluateJavascript(js, null) }, d)
     }
 
     // All orders seen this session (deduped by order number), before filtering. The whole call list is replaced from this.
@@ -146,31 +147,50 @@ class SapActivity : Activity() {
                     else GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(10).toFloat(); setStroke(dp(1), GREEN) }
     }
 
-    companion object {
-        /** Taps the Team Queue tile and dismisses the "truncated" alert; the data loads behind it and is captured. */
-        private val AUTO = """
-          (function(){ if(window.__sapauto) return; window.__sapauto=true; var n=0;
-            var iv=setInterval(function(){ n++;
-              try{ Array.prototype.slice.call(document.querySelectorAll('button,.sapMBtn,.sapMBtnContent,bdi')).forEach(function(b){ if(((b.innerText||b.textContent)||'').trim()==='OK'){ (b.closest('.sapMBtn')||b).click(); } }); }catch(e){}
-              if(!window.__teamTapped){ try{
-                var nodes=document.querySelectorAll('bdi,span,div,a');
-                for(var i=0;i<nodes.length;i++){ var el=nodes[i]; var t=((el.innerText||el.textContent)||'').trim();
-                  if(/team\s*que/i.test(t) && t.length<40 && el.offsetParent!==null){
-                    var c=el.closest('[role="button"],.sapMGT,.sapFCard,.sapMObjectListItem,li,div[tabindex]')||el;
-                    try{ c.click(); }catch(e){}
-                    try{ ['pointerdown','mousedown','mouseup','click'].forEach(function(ev){ c.dispatchEvent(new MouseEvent(ev,{bubbles:true,cancelable:true})); }); }catch(e){}
-                    window.__teamTapped=true; break; } } }catch(e){} }
-              if(n>20) clearInterval(iv);
-            },1000);
-          })();
+    /** Auto-open by TEXT: walk the user's saved path (e.g. PTS Service Tech → Field Service → Team Queue),
+     *  finding each label across EVERY frame (the launchpad runs the app in an iframe), clicking it, waiting to
+     *  settle. Steps already past are skipped; OK alerts are dismissed throughout. User-editable in Settings. */
+    private fun autoJs(): String {
+        val arr = org.json.JSONArray(Sap.autoPath(this)).toString()
+        return """
+        (function(){ if(window.__sapauto) return; window.__sapauto=true;
+          var targets=$arr;
+          function docs(d,depth,out){ if(!d||depth>5) return; out.push(d); var fr; try{ fr=d.querySelectorAll('iframe,frame'); }catch(e){ return; }
+            for(var i=0;i<fr.length;i++){ try{ var cd=fr[i].contentDocument||(fr[i].contentWindow&&fr[i].contentWindow.document); if(cd) docs(cd,depth+1,out); }catch(e){} } }
+          var SEL='a,button,[role=button],[role=tab],[role=link],[role=listitem],li,.sapMBtn,.sapMBtnContent,.sapMITBItem,.sapMObjLItem,.sapUshellTile,.sapMGT,.sapMGTileContent,bdi,span,div';
+          function okDismiss(){ var ds=[]; docs(document,0,ds); ds.forEach(function(d){ try{ Array.prototype.slice.call(d.querySelectorAll('button,.sapMBtn,.sapMBtnContent,bdi')).forEach(function(b){ if(((b.innerText||b.textContent)||'').trim()==='OK'){ (b.closest('.sapMBtn')||b).click(); } }); }catch(e){} }); }
+          function fire(el){ ['pointerover','pointerdown','mousedown','mouseup','click'].forEach(function(t){ try{ el.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window})); }catch(e){} }); try{ el.click(); }catch(e){} }
+          function find(T){ var base=(''+T).replace(/[.\u2026\s]+${'$'}/,'').trim().toLowerCase(); if(!base) return null; var ds=[]; docs(document,0,ds); var best=null,bestN=1e9;
+            for(var k=0;k<ds.length;k++){ var nodes; try{ nodes=ds[k].querySelectorAll(SEL); }catch(e){ continue; }
+              for(var i=0;i<nodes.length;i++){ var n=nodes[i]; try{ if(n.offsetParent===null&&n.getClientRects().length===0) continue; }catch(e){}
+                var tx=((n.innerText||n.textContent||'')+'').trim(); if(!tx||tx.length>60) continue; var txn=tx.replace(/[.\u2026]+${'$'}/,'').trim().toLowerCase();
+                var hit=(txn===base)||(txn.indexOf(base)===0)||(base.indexOf(txn)===0)||(base.length>=4&&txn.indexOf(base)>=0);
+                if(hit){ var cnt=n.getElementsByTagName('*').length; if(cnt<bestN){ bestN=cnt; best=n; } } } }
+            return best; }
+          var i=0;
+          function step(){ okDismiss(); if(i>=targets.length) return; var t=targets[i], last=(i===targets.length-1), tries=0, max=last?60:18;
+            (function wait(){ okDismiss(); var el=find(t); if(el){ fire(el); i++; setTimeout(step, last?2200:1800); return; }
+              if(++tries>max){ if(!last){ i++; setTimeout(step,80); } return; } setTimeout(wait,250); })(); }
+          step();
+          var n=0, iv=setInterval(function(){ okDismiss(); if(++n>25) clearInterval(iv); },1200);
+        })();
         """.trimIndent()
+    }
 
+    companion object {
+        /** Capture OrderId responses from the top window AND every same-origin iframe (the launchpad runs the app
+         *  in an iframe, where the team-queue data actually loads), re-sweeping as frames appear. */
         private val HOOK = """
-          (function(){ if(window.__sapcap) return; window.__sapcap=true; var B=window.__SAP;
-            function send(t){ try{ if(t&&t.indexOf('OrderId')>=0) B&&B.cap(JSON.stringify({res:t})); }catch(e){} }
-            try{ var of=window.fetch; if(of){ window.fetch=function(){ return of.apply(this,arguments).then(function(r){ try{ r.clone().text().then(send); }catch(e){} return r; }); }; } }catch(e){}
-            try{ var X=window.XMLHttpRequest; if(X){ var sn=X.prototype.send;
-              X.prototype.send=function(b){ var s=this; try{ s.addEventListener('load',function(){ try{ send(s.responseText); }catch(e){} }); }catch(e){} return sn.apply(this,arguments); }; } }catch(e){}
+          (function(){ var TOP=window; if(TOP.__sapcap){ try{ TOP.__sapSweep&&TOP.__sapSweep(); }catch(e){} return; } TOP.__sapcap=true; var B=window.__SAP;
+            function send(t){ try{ if(t&&t.indexOf('OrderId')>=0) B&&B.cap(JSON.stringify({res:String(t).slice(0,900000)})); }catch(e){} }
+            function install(win,doc){ try{ if(!win||win.__sapIn) return; win.__sapIn=1; }catch(e){ return; }
+              try{ var of=win.fetch; if(of) win.fetch=function(){ return of.apply(this,arguments).then(function(r){ try{ r.clone().text().then(send); }catch(e){} return r; }); }; }catch(e){}
+              try{ var XP=win.XMLHttpRequest&&win.XMLHttpRequest.prototype; if(XP&&!XP.__sapX){ XP.__sapX=1; var sn=XP.send;
+                XP.send=function(){ var s=this; try{ s.addEventListener('load',function(){ try{ send(s.responseText); }catch(e){} }); }catch(e){} return sn.apply(this,arguments); }; } }catch(e){} }
+            function sweep(){ try{ install(TOP,document); }catch(e){} var fr; try{ fr=document.querySelectorAll('iframe,frame'); }catch(e){ fr=[]; }
+              for(var i=0;i<fr.length;i++){ (function(f){ try{ var w=f.contentWindow,d=f.contentDocument||(w&&w.document); if(w&&d){ install(w,d);
+                try{ var nf=d.querySelectorAll('iframe,frame'); for(var j=0;j<nf.length;j++){ var w2=nf[j].contentWindow,d2=nf[j].contentDocument||(w2&&w2.document); if(w2&&d2) install(w2,d2); } }catch(e){} } }catch(e){} })(fr[i]); } }
+            TOP.__sapSweep=sweep; sweep(); setInterval(sweep,1500);
           })();
         """.trimIndent()
     }
