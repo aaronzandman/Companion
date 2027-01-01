@@ -178,6 +178,11 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
   <section id="texts" class="on">
     <div class="warn" id="smsWarn" hidden></div>
     <div class="card">
+      <h2>Receipts → OneDrive</h2>
+      <div class="hint" id="rcptHint">Snap a receipt or import a screenshot. Companion reads it, names it, and saves it to your OneDrive folder. Register → MMDD_Business_Total · Gas → MMDD_Gas_vehicle_odometer_total.</div>
+      <button class="btn" id="rcptOpen" style="margin-top:8px">🧾 Scan a receipt</button>
+    </div>
+    <div class="card">
       <h2>SAP call list</h2>
       <div class="hint" id="sapTopHint">Pull your current calls straight from SAP. Sign in once; it opens your team call list and imports automatically.</div>
       <button class="btn" id="sapTopOpen" style="margin-top:8px">📋 Pull from SAP</button>
@@ -342,6 +347,8 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
       <div class="hint">Enter it about once a week. In between, Companion adds GPS miles, or uses the adapter or Ford when connected.</div>
       <div id="odoNow" style="margin:8px 0;font-weight:600"></div>
       <div class="row" style="align-items:center"><input type="text" id="odoIn" inputmode="numeric" placeholder="Current odometer" style="flex:1;min-width:0"><button class="btn" style="width:auto;margin:0" id="odoSave">Save</button></div>
+      <div class="row" style="align-items:center;margin-top:8px"><input type="text" id="vehicleNo" placeholder="Vehicle number (e.g. C-7796)" style="flex:1;min-width:0"><button class="btn sec" style="width:auto;margin:0;padding:8px 12px" id="vehicleNoSave">Save</button></div>
+      <div class="hint" style="margin-top:2px">Used to name gas receipts, together with the latest odometer above.</div>
     </div>
     <div class="card" id="obdCard">
       <h2>Vehicle odometer</h2>
@@ -714,6 +721,7 @@ function render(){
   const st=S.settings||{};
   if(document.activeElement!==$("sender")) $("sender").value=st.senderFilter||"";
   const est=odoEstimate(Date.now()), age=odoAge(), recentAdapter=(S.odo||[]).some(o=>Date.now()-o.t<7*864e5);
+  if($("vehicleNo") && document.activeElement!==$("vehicleNo")) $("vehicleNo").value=st.vehicleNo||"";
   $("odoNow").textContent = est ? `About ${Math.round(est.v).toLocaleString()} now`+(st.odoBase?` · you entered ${st.odoBase.mi.toLocaleString()} on ${new Date(st.odoBase.t).toLocaleDateString()}`:"")+(recentAdapter?" · adapter connected":"")+(()=>{ const d=(st.odoDrift||[]).slice(-1)[0]; return d?` · last check: count was ${Math.abs(d.pct)}% ${d.pct<0?"low":"high"}`:""; })() : "No odometer reading yet. Enter it below.";
   const stale=!recentAdapter&&(age===null||age>7);
   $("odoWarn").hidden=!stale; $("odoWarn").innerHTML = stale ? (age===null?"<b>Enter your odometer</b> in Settings so MPG trips can be checked.":`<b>Update your odometer.</b> It was last entered ${Math.floor(age)} days ago.`)+` <a href="#" onclick="showTab('settings');openGroupFor($('odoIn'));$('odoIn').focus();return false">Open Settings</a>` : "";
@@ -1108,6 +1116,7 @@ $("odoSave").onclick=()=>{ const v=parseInt(($("odoIn").value||"").replace(/[^0-
   if(!(v>0&&v<2000000)){ toast("Enter the odometer reading in miles, for example 123456."); return; }
   const est=odoEstimate(Date.now()); if(est&&Math.abs(est.v-v)>500&&!confirm(`That's ${Math.round(Math.abs(est.v-v)).toLocaleString()} miles from Companion's estimate (${Math.round(est.v).toLocaleString()}). Save ${v.toLocaleString()} anyway?`)) return;
   A.setSetting("odoBase",JSON.stringify({mi:v})); $("odoIn").value=""; toast("Odometer saved."); refresh(); };
+$("vehicleNoSave").onclick=()=>{ A.setSetting("vehicleNo",($("vehicleNo").value||"").trim()); toast("Vehicle number saved."); refresh(); };
 $("fordSaveBtn").onclick=()=>{ const id=$("fordId").value.trim(), sec=$("fordSecret").value.trim();
   if(!/^[0-9a-f-]{20,}$/i.test(id)||sec.length<10){ toast("Enter both the Client ID and the Client Secret from Ford's developer portal."); return; }
   A.fordSave(id,sec); $("fordId").value=""; $("fordSecret").value=""; toast("Saved on this phone. Now tap Connect Ford."); refresh(); };
@@ -1303,6 +1312,7 @@ $("sapUrlSave").onclick=()=>{ A.setSetting("sapUrl",$("sapUrl").value.trim()); t
 $("sapPathSave").onclick=()=>{ const p=$("sapAutoPath").value.split("\n").map(s=>s.trim()).filter(Boolean).join(", "); A.setSetting("sapAutoPath",p); toast("Auto-open steps saved."); refresh(); };
 $("sapPathReset").onclick=()=>{ A.setSetting("sapAutoPath",""); toast("Reset to default steps."); refresh(); };
 $("sapOpen").onclick=()=>{ track("sap-open"); A.openSap(); };
+$("rcptOpen").onclick=()=>{ track("rcpt-open"); A.openReceipts(); };
 $("sapTopOpen").onclick=()=>{ track("sap-open-top"); A.openSap(); };
 $("sapToPlanner").onclick=()=>{ track("sap-to-planner"); A.sapToPlanner(); };
 $("sapAutoSms").onchange=e=>{ A.setSetting("sapAutoSms",e.target.checked?"1":"0"); refresh(); };

@@ -388,6 +388,8 @@ class MainActivity : Activity() {
                     .put("autoEndHome", Store.get(c, "autoEndHome", "0") == "1")
                     .put("autoClockIn", Store.get(c, "autoClockIn", "1") == "1")
                     .put("clockIns", JSONObject(Store.get(c, "clockIns", "{}")))
+                    .put("vehicleNo", Store.get(c, "vehicleNo", ""))
+                    .put("receiptFolder", Store.get(c, "receiptTreeName", ""))
                     .put("autoBtDrive", Store.get(c, "autoBtDrive", "0") == "1")
                     .put("autoBoot", Store.get(c, "autoBoot", "1") == "1")
                     .put("standby", StandbyService.enabled(c))
@@ -789,6 +791,9 @@ class MainActivity : Activity() {
         /** Opens the SAP import screen. */
         @JavascriptInterface fun openSap() = runOnUiThread { startActivity(Intent(this@MainActivity, SapActivity::class.java)) }
 
+        /** Opens the receipt capture → OneDrive screen. */
+        @JavascriptInterface fun openReceipts() = runOnUiThread { startActivity(Intent(this@MainActivity, ReceiptActivity::class.java)) }
+
         /** Sends the current imported calls (SAP + texts) to Route Planner, replacing its list. No re-pull. */
         @JavascriptInterface fun sapToPlanner() = runOnUiThread {
             val link = DispatchParser.overrideLink(this@MainActivity)
@@ -925,7 +930,7 @@ class MainActivity : Activity() {
             if (key == "oilInterval") { value.toIntOrNull()?.takeIf { it in 1000..20000 }?.let { Store.put(this@MainActivity, key, it.toString()) }; return }
             if (key == "sapAutoPath") { Store.put(this@MainActivity, key, value.take(300)); return }
             if (key == "workEmail") { if (value.isEmpty() || EMAIL.matches(value.trim())) Store.put(this@MainActivity, key, value.trim()); return }
-            if (key in setOf("edition", "radius", "senderFilter", "smsOn", "autoEmail", "autoPlanner", "autoAddPlanner", "autoStartBt", "autoStartAddr", "autoStartName", "autoEndHome", "autoBtDrive", "autoBoot", "standby", "vanWatch", "vanAclAddr", "vanAclName", "dayToast", "vanHold", "sapDistricts", "sapTypes", "sapAutoSms", "sapUrl", "autoClockIn")) {
+            if (key in setOf("edition", "radius", "senderFilter", "smsOn", "autoEmail", "autoPlanner", "autoAddPlanner", "autoStartBt", "autoStartAddr", "autoStartName", "autoEndHome", "autoBtDrive", "autoBoot", "standby", "vanWatch", "vanAclAddr", "vanAclName", "dayToast", "vanHold", "sapDistricts", "sapTypes", "sapAutoSms", "sapUrl", "autoClockIn", "vehicleNo")) {
                 Store.put(this@MainActivity, key, value.take(80))
                 if (key == "vanWatch") { VanWatch.start(this@MainActivity); VanLink.start(this@MainActivity) }
                 if (key == "vanHold" || key == "vanAclAddr") { DiagLog.w(this@MainActivity, "SET", "$key = $value"); if (key == "vanHold" && value != "1") VanSession.stop(); VanWatch.start(this@MainActivity) }
