@@ -19,7 +19,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
-import androidx.documentfile.provider.DocumentFile
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -32,7 +31,7 @@ import java.io.File
  */
 class ReceiptActivity : Activity() {
     private val green = Color.parseColor("#1F6B4F")
-    private val REQ_CAM = 1; private val REQ_PICK = 2; private val REQ_TREE = 3
+    private val REQ_CAM = 1; private val REQ_PICK = 2
 
     private var imageUri: Uri? = null
     private var imageMime: String = "image/jpeg"
@@ -41,7 +40,6 @@ class ReceiptActivity : Activity() {
     private var fields: ReceiptFields? = null
 
     private lateinit var root: LinearLayout
-    private lateinit var folderLine: TextView
     private lateinit var thumb: ImageView
     private lateinit var status: TextView
     private lateinit var fieldBox: LinearLayout
@@ -69,8 +67,7 @@ class ReceiptActivity : Activity() {
         scroll.addView(root); setContentView(scroll)
 
         title("Receipts → OneDrive")
-        folderLine = hint("")
-        barBtn("📁 Choose OneDrive folder") { pickFolder() }
+        hint("Take or import a receipt, check the name, then tap Save — pick OneDrive from the share list to upload it with the right file name.")
 
         root.addView(space(10))
         root.addView(label("Type"))
@@ -90,9 +87,7 @@ class ReceiptActivity : Activity() {
         root.addView(fieldBox)
         nameLine = TextView(this).apply { setTextColor(green); textSize = 15f; setPadding(0, dp(8), 0, dp(4)); typeface = android.graphics.Typeface.DEFAULT_BOLD; visibility = View.GONE }
         root.addView(nameLine)
-        saveBtn = bigBtn("💾 Save to OneDrive") { save() }.also { it.visibility = View.GONE }
-
-        refreshFolder()
+        saveBtn = bigBtn("📤 Save to OneDrive") { save() }.also { it.visibility = View.GONE }
     }
 
     private fun setType(t: String?, clicked: View) {
@@ -117,12 +112,6 @@ class ReceiptActivity : Activity() {
         val i = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
         startActivityForResult(Intent.createChooser(i, "Pick a receipt image"), REQ_PICK)
     }
-    private fun pickFolder() {
-        try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), REQ_TREE) }
-        catch (e: Exception) { toast("No folder picker available: ${e.message}") }
-    }
-
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         if (res != Activity.RESULT_OK) return
@@ -133,12 +122,6 @@ class ReceiptActivity : Activity() {
     }
     private fun handleResult(req: Int, data: Intent?) {
         when (req) {
-            REQ_TREE -> data?.data?.let { uri ->
-                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (_: Exception) {}
-                Store.put(this, "receiptTree", uri.toString())
-                Store.put(this, "receiptTreeName", DocumentFile.fromTreeUri(this, uri)?.name ?: "OneDrive folder")
-                refreshFolder()
-            }
             REQ_CAM -> camFile?.let { f -> if (f.exists()) { imageMime = "image/jpeg"; onImage(FileProvider.getUriForFile(this, "$packageName.files", f)) } }
             REQ_PICK -> data?.data?.let { uri -> imageMime = contentResolver.getType(uri) ?: "image/jpeg"; onImage(uri) }
         }
@@ -203,31 +186,25 @@ class ReceiptActivity : Activity() {
     private fun updateName() { nameLine.text = "Will save as:  " + Receipts.fileName(collect()) + extFor() }
     private fun extFor() = if (imageMime.contains("png")) ".png" else ".jpg"
 
-    // ---------- save ----------
+    // ---------- save = write the renamed file, then share it (pick OneDrive) ----------
     private fun save() {
         val uri = imageUri ?: run { toast("Pick or take a photo first."); return }
-        val treeStr = Store.get(this, "receiptTree", "")
-        if (treeStr.isBlank()) { toast("Choose your OneDrive folder first."); return }
-        val tree = DocumentFile.fromTreeUri(this, Uri.parse(treeStr))
-        if (tree == null || !tree.canWrite()) { toast("Can't write to that folder — choose it again."); return }
         val name = Receipts.fileName(collect()) + extFor()
         try {
-            val doc = tree.createFile(imageMime, name) ?: run { toast("Couldn't create the file in OneDrive."); return }
-            contentResolver.openOutputStream(doc.uri)?.use { out ->
-                contentResolver.openInputStream(uri)?.use { ins -> ins.copyTo(out) }
-            }
-            toast("Saved ${doc.name} to OneDrive.")
-            DiagLog.w(this, "RCPT", "saved ${doc.name}")
-            // reset for the next one
-            imageUri = null; fields = null; thumb.visibility = View.GONE; fieldBox.removeAllViews()
-            nameLine.visibility = View.GONE; saveBtn.visibility = View.GONE; status.text = "Saved. Snap the next one."
-        } catch (e: Exception) { toast("Save failed: ${e.message}") }
-    }
-
-    private fun refreshFolder() {
-        val n = Store.get(this, "receiptTreeName", "")
-        folderLine.text = if (n.isBlank()) "No OneDrive folder chosen yet — tap below and pick a folder in OneDrive."
-            else "Saving to: $n"
+            val dir = File(cacheDir, "receipts").apply { mkdirs() }
+            // tidy old shared temps so they don't pile up
+            dir.listFiles()?.filter { it.name.startsWith("cap_").not() && it.lastModified() < System.currentTimeMillis() - 86_400_000L }?.forEach { it.delete() }
+            val out = File(dir, name)
+            contentResolver.openInputStream(uri)?.use { ins -> out.outputStream().use { ins.copyTo(it) } }
+            val shareUri = FileProvider.getUriForFile(this, "$packageName.files", out)
+            val send = Intent(Intent.ACTION_SEND).setType(imageMime)
+                .putExtra(Intent.EXTRA_STREAM, shareUri)
+                .putExtra(Intent.EXTRA_SUBJECT, name).putExtra(Intent.EXTRA_TITLE, name)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(send, "Save receipt to… (pick OneDrive)"))
+            DiagLog.w(this, "RCPT", "shared $name")
+            status.text = "Sharing $name — pick OneDrive. Then snap the next one."
+        } catch (e: Exception) { toast("Couldn't prepare the file: ${e.message}") }
     }
 
     // ---------- tiny view helpers ----------
