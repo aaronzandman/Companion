@@ -51,6 +51,19 @@ class ReceiptActivity : Activity() {
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        try { buildUi() }
+        catch (t: Throwable) {
+            try { Store.putNow(this, "lastCrash", "Receipts onCreate – ${t.javaClass.simpleName}: ${(t.message ?: "").take(160)}") } catch (_: Exception) {}
+            val at = t.stackTrace.firstOrNull { it.className.contains("aaronzandman") }
+            val tv = TextView(this).apply {
+                setPadding(dp(16), dp(40), dp(16), dp(16)); textSize = 13f; setTextColor(Color.parseColor("#B00020"))
+                text = "The Receipts screen hit an error:\n\n${t.javaClass.simpleName}: ${t.message}\n\n${at ?: t.stackTrace.firstOrNull()}\n\nScreenshot this and send it."
+            }
+            setContentView(ScrollView(this).apply { setBackgroundColor(Color.WHITE); addView(tv) })
+        }
+    }
+
+    private fun buildUi() {
         val scroll = ScrollView(this).apply { setBackgroundColor(Color.WHITE) }
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(24)) }
         scroll.addView(root); setContentView(scroll)
@@ -113,6 +126,12 @@ class ReceiptActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         if (res != Activity.RESULT_OK) return
+        try { handleResult(req, data) } catch (t: Throwable) {
+            try { Store.putNow(this, "lastCrash", "Receipts result – ${t.javaClass.simpleName}: ${(t.message ?: "").take(160)}") } catch (_: Exception) {}
+            toast("Couldn't handle that: ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+    private fun handleResult(req: Int, data: Intent?) {
         when (req) {
             REQ_TREE -> data?.data?.let { uri ->
                 try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (_: Exception) {}
@@ -143,15 +162,16 @@ class ReceiptActivity : Activity() {
             val img = InputImage.fromFilePath(this, uri)
             TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(img)
                 .addOnSuccessListener { vt ->
-                    val f = Receipts.fromText(this, vt.text, forced); fields = f
-                    status.text = "Read it. Check the fields, then save."
-                    showFields(f)
+                    try { val f = Receipts.fromText(this, vt.text, forced); fields = f
+                        status.text = "Read it. Check the fields, then save."; showFields(f)
+                    } catch (t: Throwable) { status.text = "Read the text but couldn't fill the fields: ${t.message}" }
                 }
                 .addOnFailureListener { e ->
-                    status.text = "Couldn't read the text (${e.message}). You can still type the fields."
-                    fields = Receipts.fromText(this, "", forced); showFields(fields!!)
+                    try { status.text = "Couldn't read the text (${e.message}). Type the fields yourself."
+                        fields = Receipts.fromText(this, "", forced); showFields(fields!!)
+                    } catch (t: Throwable) { status.text = "OCR unavailable: ${t.message}" }
                 }
-        } catch (e: Exception) { status.text = "Couldn't open the image: ${e.message}" }
+        } catch (e: Throwable) { status.text = "Couldn't open the image: ${e.javaClass.simpleName}: ${e.message}" }
     }
 
     // ---------- fields ----------
