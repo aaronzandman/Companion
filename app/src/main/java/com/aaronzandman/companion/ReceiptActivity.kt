@@ -196,7 +196,7 @@ class ReceiptActivity : Activity() {
         edits["odo"]?.let { f.odo = it.text.toString() }
         return f
     }
-    private fun updateName() { nameLine.text = "Will save as:  " + Receipts.fileName(collect()) + extFor() }
+    private fun updateName() { val f = collect(); nameLine.text = "Will save as:  " + Receipts.fileName(this, f) + (if (f.type == "gas") ".jpg" else extFor()) }
     private fun extFor() = if (imageMime.contains("png")) ".png" else ".jpg"
 
     // ---------- save = write the renamed file, then share it (pick OneDrive) ----------
@@ -204,7 +204,7 @@ class ReceiptActivity : Activity() {
         val uri = imageUri ?: run { toast("Pick or take a photo first."); return }
         val f = collect()
         val gas = f.type == "gas"
-        val name = Receipts.fileName(f) + if (gas) ".jpg" else extFor()
+        val name = Receipts.fileName(this, f) + if (gas) ".jpg" else extFor()
         try {
             val dir = File(cacheDir, "receipts").apply { mkdirs() }
             dir.listFiles()?.filter { it.name != name && it.lastModified() < System.currentTimeMillis() - 86_400_000L }?.forEach { it.delete() }

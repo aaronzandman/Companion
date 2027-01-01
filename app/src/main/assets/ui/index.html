@@ -182,6 +182,16 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
       <div class="hint" id="rcptHint">Snap a receipt or import a screenshot. Companion reads it, names it, and shares it to OneDrive (pick OneDrive from the share list). Register → MMDD_Business_Total · Gas → MMDD_Gas_vehicle_odometer_total.</div>
       <button class="btn" id="rcptOpen" style="margin-top:8px">🧾 Scan a receipt</button>
       <label class="set" style="margin-top:8px"><span><b>Keep a local backup</b><br><span class="hint">Also saves each receipt to Documents/Companion Receipts on this phone.</span></span><input type="checkbox" class="sw" id="rcptBackup"></label>
+      <details style="margin-top:8px"><summary class="hint" style="cursor:pointer">Customize file names</summary>
+        <div class="hint" style="margin-top:4px">Tap a tag to drop it in where the cursor is. Amounts have no decimal (47.99 → 4799).</div>
+        <div style="margin-top:6px;font-size:13px"><b>Register</b></div>
+        <input type="text" id="rcptRegTmpl" style="width:100%;box-sizing:border-box;font:13px system-ui;margin-top:2px">
+        <div id="regToks" style="margin-top:4px"></div>
+        <div style="margin-top:10px;font-size:13px"><b>Gas</b></div>
+        <input type="text" id="rcptGasTmpl" style="width:100%;box-sizing:border-box;font:13px system-ui;margin-top:2px">
+        <div id="gasToks" style="margin-top:4px"></div>
+        <div class="row" style="gap:6px;margin-top:8px"><button class="btn sec" id="rcptTmplSave" style="width:auto;margin:0;padding:8px 12px">Save format</button><button class="btn sec" id="rcptTmplReset" style="width:auto;margin:0;padding:8px 12px">Reset</button></div>
+      </details>
     </div>
     <div class="card">
       <h2>SAP call list</h2>
@@ -1285,6 +1295,8 @@ function renderAuto(){
   $("autoEnd").checked=!!st.autoEndHome; $("autoEnd").disabled=!st.home && !st.autoEndHome;
   if($("autoClockIn")) $("autoClockIn").checked=st.autoClockIn!==false;
   if($("rcptBackup")) $("rcptBackup").checked=st.rcptBackup!==false;
+  if($("rcptRegTmpl") && document.activeElement!==$("rcptRegTmpl")) $("rcptRegTmpl").value=st.rcptRegTmpl||"";
+  if($("rcptGasTmpl") && document.activeElement!==$("rcptGasTmpl")) $("rcptGasTmpl").value=st.rcptGasTmpl||"";
   $("autoEndHint").textContent=!st.home?"Save your home location below first.":"";
 }
 $("autoStart").onchange=e=>{ if(e.target.checked&&!(S.perm||{}).bt) A.askBluetooth(); A.setSetting("autoStartBt",e.target.checked?"1":"0"); track(e.target.checked?"auto-start-on":"auto-start-off"); refresh(); };
@@ -1316,6 +1328,12 @@ $("sapPathReset").onclick=()=>{ A.setSetting("sapAutoPath",""); toast("Reset to 
 $("sapOpen").onclick=()=>{ track("sap-open"); A.openSap(); };
 $("rcptOpen").onclick=()=>{ track("rcpt-open"); A.openReceipts(); };
 if($("rcptBackup")) $("rcptBackup").onchange=e=>{ A.setSetting("rcptBackup",e.target.checked?"1":"0"); refresh(); };
+function rcptTokChip(label,tok,inputId){ return `<span onclick="rcptIns('${inputId}','${tok}')" style="display:inline-block;border:1px solid #cfd8d3;border-radius:12px;padding:3px 9px;margin:2px 4px 2px 0;font-size:12px;cursor:pointer;background:#f4f6f5">${label}</span>`; }
+function rcptIns(id,tok){ const el=$(id); if(!el) return; const s=el.selectionStart??el.value.length, e=el.selectionEnd??el.value.length; el.value=el.value.slice(0,s)+tok+el.value.slice(e); el.focus(); const p=s+tok.length; try{el.setSelectionRange(p,p);}catch(_){}}
+if($("regToks")) $("regToks").innerHTML=[["Date","{date}"],["Business","{business}"],["Total","{total}"]].map(t=>rcptTokChip(t[0],t[1],"rcptRegTmpl")).join("");
+if($("gasToks")) $("gasToks").innerHTML=[["Date","{date}"],["Vehicle","{vehicle}"],["Odometer","{odo}"],["Total","{total}"],["Station","{station}"]].map(t=>rcptTokChip(t[0],t[1],"rcptGasTmpl")).join("");
+if($("rcptTmplSave")) $("rcptTmplSave").onclick=()=>{ A.setSetting("rcptRegTmpl",($("rcptRegTmpl").value||"").trim()); A.setSetting("rcptGasTmpl",($("rcptGasTmpl").value||"").trim()); toast("Name format saved."); refresh(); };
+if($("rcptTmplReset")) $("rcptTmplReset").onclick=()=>{ A.setSetting("rcptRegTmpl",""); A.setSetting("rcptGasTmpl",""); toast("Reset to default."); refresh(); };
 $("sapTopOpen").onclick=()=>{ track("sap-open-top"); A.openSap(); };
 $("sapToPlanner").onclick=()=>{ track("sap-to-planner"); A.sapToPlanner(); };
 $("sapAutoSms").onchange=e=>{ A.setSetting("sapAutoSms",e.target.checked?"1":"0"); refresh(); };

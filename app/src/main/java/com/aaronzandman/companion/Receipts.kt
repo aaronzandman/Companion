@@ -73,16 +73,29 @@ object Receipts {
     fun sanitize(s: String): String =
         s.trim().replace(Regex("""\s+"""), "").replace(Regex("""[^A-Za-z0-9._\-]"""), "").take(40)
 
-    fun fileName(f: ReceiptFields): String = if (f.type == "gas") {
-        listOfNotNull(
-            f.mmdd, "Gas",
-            f.vehicleNo.ifBlank { null }?.let { sanitize(it) },
-            f.odo.ifBlank { null }?.let { sanitize(it) + "mi" },
-            f.total.ifBlank { null }?.let { sanitize(it) }
-        ).joinToString("_")
-    } else {
-        listOf(f.mmdd, sanitize(f.business), sanitize(f.total)).filter { it.isNotBlank() }.joinToString("_")
+    // ----- customizable file name -----
+    // Tokens the user can arrange: {date} {business} {total} {vehicle} {odo}
+    const val DEF_REG = "{date}_{business}_{total}"
+    const val DEF_GAS = "{date}_Gas_{vehicle}_{odo}_{total}"
+    fun regTmpl(c: Context) = Store.get(c, "rcptRegTmpl", "").ifBlank { DEF_REG }
+    fun gasTmpl(c: Context) = Store.get(c, "rcptGasTmpl", "").ifBlank { DEF_GAS }
+
+    /** Dollars and cents with NO decimal: 47.99 -> 4799. */
+    private fun totalDigits(s: String) = s.replace(Regex("[^0-9]"), "")
+
+    fun render(tmpl: String, f: ReceiptFields): String {
+        val odo = if (f.odo.isBlank()) "" else sanitize(f.odo) + "mi"
+        var s = tmpl
+            .replace("{date}", f.mmdd)
+            .replace("{business}", sanitize(f.business)).replace("{store}", sanitize(f.business)).replace("{station}", sanitize(f.business))
+            .replace("{vehicle}", sanitize(f.vehicleNo))
+            .replace("{odo}", odo).replace("{odometer}", odo)
+            .replace("{total}", totalDigits(f.total))
+        s = s.replace(Regex("_+"), "_").trim('_', ' ', '-')
+        return s.ifBlank { f.mmdd.ifBlank { "receipt" } }
     }
+
+    fun fileName(c: Context, f: ReceiptFields): String = render(if (f.type == "gas") gasTmpl(c) else regTmpl(c), f)
 
     /** Build suggested fields from OCR text + the app's own vehicle number and latest odometer. */
     fun fromText(c: Context, text: String, forced: String?): ReceiptFields {
