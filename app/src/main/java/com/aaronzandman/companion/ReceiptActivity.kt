@@ -234,8 +234,8 @@ class ReceiptActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
     private fun title(t: String) = TextView(this).apply { text = t; textSize = 20f; setTextColor(green); typeface = android.graphics.Typeface.DEFAULT_BOLD }.also { root.addView(it) }
-    private fun label(t: String) = TextView(this).apply { text = t; textSize = 13f; setTextColor(Color.parseColor("#667")) }.also { }
-    private fun hint(t: String) = TextView(this).apply { text = t; textSize = 13f; setTextColor(Color.parseColor("#667")); setPadding(0, dp(4), 0, dp(4)) }.also { root.addView(it) }
+    private fun label(t: String) = TextView(this).apply { text = t; textSize = 13f; setTextColor(Color.parseColor("#666677")) }.also { }
+    private fun hint(t: String) = TextView(this).apply { text = t; textSize = 13f; setTextColor(Color.parseColor("#666677")); setPadding(0, dp(4), 0, dp(4)) }.also { root.addView(it) }
     private fun space(h: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(h)) }
     private fun bigBtn(t: String, on: () -> Unit) = Button(this).apply {
         text = t; isAllCaps = false; textSize = 16f; setTextColor(Color.WHITE); setBackgroundColor(green)
@@ -254,7 +254,7 @@ class ReceiptActivity : Activity() {
     private fun paintChip(b: Button, on: Boolean) { b.setTextColor(if (on) Color.WHITE else green); b.setBackgroundColor(if (on) green else Color.parseColor("#EAF2EE")) }
     private fun fieldRow(lab: String, key: String, value: String): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
-        box.addView(TextView(this).apply { text = lab; textSize = 12f; setTextColor(Color.parseColor("#667")) })
+        box.addView(TextView(this).apply { text = lab; textSize = 12f; setTextColor(Color.parseColor("#666677")) })
         val e = EditText(this).apply { setText(value); textSize = 16f; setSingleLine(true)
             addTextChangedListener(object : TextWatcher { override fun afterTextChanged(s: Editable?) { updateName() }
                 override fun beforeTextChanged(p0: CharSequence?, p1: Int, p2: Int, p3: Int) {}
