@@ -57,7 +57,7 @@ class ReceiptActivity : Activity() {
 
         title("Receipts → OneDrive")
         folderLine = hint("")
-        root.addView(barBtn("📁 Choose OneDrive folder") { pickFolder() })
+        barBtn("📁 Choose OneDrive folder") { pickFolder() }
 
         root.addView(space(10))
         root.addView(label("Type"))
@@ -68,8 +68,8 @@ class ReceiptActivity : Activity() {
         root.addView(typeRow)
 
         root.addView(space(12))
-        root.addView(bigBtn("📷 Take photo") { takePhoto() })
-        root.addView(bigBtn("🖼 Import screenshot / image") { pickImage() })
+        bigBtn("📷 Take photo") { takePhoto() }
+        bigBtn("🖼 Import screenshot / image") { pickImage() }
 
         status = hint(""); thumb = ImageView(this).apply { adjustViewBounds = true; maxHeight = dp(220); visibility = View.GONE }
         root.addView(thumb)
