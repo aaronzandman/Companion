@@ -2,8 +2,13 @@ package com.aaronzandman.companion
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -189,15 +194,24 @@ class ReceiptActivity : Activity() {
     // ---------- save = write the renamed file, then share it (pick OneDrive) ----------
     private fun save() {
         val uri = imageUri ?: run { toast("Pick or take a photo first."); return }
-        val name = Receipts.fileName(collect()) + extFor()
+        val f = collect()
+        val gas = f.type == "gas"
+        val name = Receipts.fileName(f) + if (gas) ".jpg" else extFor()
         try {
             val dir = File(cacheDir, "receipts").apply { mkdirs() }
-            // tidy old shared temps so they don't pile up
-            dir.listFiles()?.filter { it.name.startsWith("cap_").not() && it.lastModified() < System.currentTimeMillis() - 86_400_000L }?.forEach { it.delete() }
+            dir.listFiles()?.filter { it.name != name && it.lastModified() < System.currentTimeMillis() - 86_400_000L }?.forEach { it.delete() }
             val out = File(dir, name)
-            contentResolver.openInputStream(uri)?.use { ins -> out.outputStream().use { ins.copyTo(it) } }
+            if (gas) {
+                // Gas receipts get the vehicle number + odometer stamped onto the image itself.
+                val bmp = decodeUpright(uri) ?: run { toast("Couldn't read the image."); return }
+                stamp(bmp, f)
+                out.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            } else {
+                contentResolver.openInputStream(uri)?.use { ins -> out.outputStream().use { ins.copyTo(it) } }
+            }
+            val mime = if (gas) "image/jpeg" else imageMime
             val shareUri = FileProvider.getUriForFile(this, "$packageName.files", out)
-            val send = Intent(Intent.ACTION_SEND).setType(imageMime)
+            val send = Intent(Intent.ACTION_SEND).setType(mime)
                 .putExtra(Intent.EXTRA_STREAM, shareUri)
                 .putExtra(Intent.EXTRA_SUBJECT, name).putExtra(Intent.EXTRA_TITLE, name)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -205,6 +219,36 @@ class ReceiptActivity : Activity() {
             DiagLog.w(this, "RCPT", "shared $name")
             status.text = "Sharing $name — pick OneDrive. Then snap the next one."
         } catch (e: Exception) { toast("Couldn't prepare the file: ${e.message}") }
+    }
+
+    /** Draw "Vehicle / Odometer" as a banner across the top of the (mutable) bitmap. */
+    private fun stamp(bmp: Bitmap, f: ReceiptFields) {
+        val cv = Canvas(bmp)
+        val w = bmp.width.toFloat()
+        val ts = (w * 0.05f).coerceIn(30f, 120f)
+        val pad = ts * 0.5f
+        val lines = listOfNotNull(
+            f.vehicleNo.ifBlank { null }?.let { "Vehicle: $it" },
+            f.odo.ifBlank { null }?.let { "Odometer: $it mi" }
+        ).ifEmpty { listOf("Fuel") }
+        val bannerH = pad * 2 + ts * lines.size + (ts * 0.25f) * (lines.size - 1)
+        cv.drawRect(0f, 0f, w, bannerH, Paint().apply { color = Color.argb(190, 0, 0, 0) })
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = ts; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        var y = pad + ts * 0.85f
+        for (ln in lines) { cv.drawText(ln, pad, y, tp); y += ts + ts * 0.25f }
+    }
+
+    /** Decode the image to a mutable bitmap, rotated upright per EXIF, downscaled if very large. */
+    private fun decodeUpright(uri: Uri): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val big = maxOf(bounds.outWidth, bounds.outHeight)
+        val opt = BitmapFactory.Options().apply { inSampleSize = if (big > 2400) big / 2400 + 1 else 1 }
+        var bmp = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opt) } ?: return null
+        val orient = try { contentResolver.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) } ?: 1 } catch (_: Exception) { 1 }
+        val deg = when (orient) { ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f; ExifInterface.ORIENTATION_ROTATE_270 -> 270f; else -> 0f }
+        if (deg != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg) }, true)
+        return if (bmp.isMutable) bmp else bmp.copy(Bitmap.Config.ARGB_8888, true)
     }
 
     // ---------- tiny view helpers ----------
