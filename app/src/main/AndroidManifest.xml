@@ -73,7 +73,14 @@
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" />
 
-        <activity android:name=".ReceiptActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".ReceiptActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:label="Companion receipt">
+            <!-- Appears in the Android share sheet: share a screenshot/photo to Companion to file it as a receipt. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
         <activity android:name=".SapActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
             <!-- Route Planner (and any page) can open the SAP import directly: companion://sap-import -->
             <intent-filter>

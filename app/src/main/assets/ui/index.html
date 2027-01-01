@@ -181,6 +181,7 @@ input[type=checkbox].sw{width:22px;height:22px;accent-color:var(--road)}
       <h2>Receipts → OneDrive</h2>
       <div class="hint" id="rcptHint">Snap a receipt or import a screenshot. Companion reads it, names it, and shares it to OneDrive (pick OneDrive from the share list). Register → MMDD_Business_Total · Gas → MMDD_Gas_vehicle_odometer_total.</div>
       <button class="btn" id="rcptOpen" style="margin-top:8px">🧾 Scan a receipt</button>
+      <label class="set" style="margin-top:8px"><span><b>Keep a local backup</b><br><span class="hint">Also saves each receipt to Documents/Companion Receipts on this phone.</span></span><input type="checkbox" class="sw" id="rcptBackup"></label>
     </div>
     <div class="card">
       <h2>SAP call list</h2>
@@ -1283,6 +1284,7 @@ function renderAuto(){
   $("autoBoot").checked=st.autoBoot!==false; $("standby").checked=st.standby!==false;
   $("autoEnd").checked=!!st.autoEndHome; $("autoEnd").disabled=!st.home && !st.autoEndHome;
   if($("autoClockIn")) $("autoClockIn").checked=st.autoClockIn!==false;
+  if($("rcptBackup")) $("rcptBackup").checked=st.rcptBackup!==false;
   $("autoEndHint").textContent=!st.home?"Save your home location below first.":"";
 }
 $("autoStart").onchange=e=>{ if(e.target.checked&&!(S.perm||{}).bt) A.askBluetooth(); A.setSetting("autoStartBt",e.target.checked?"1":"0"); track(e.target.checked?"auto-start-on":"auto-start-off"); refresh(); };
@@ -1313,6 +1315,7 @@ $("sapPathSave").onclick=()=>{ const p=$("sapAutoPath").value.split("\n").map(s=
 $("sapPathReset").onclick=()=>{ A.setSetting("sapAutoPath",""); toast("Reset to default steps."); refresh(); };
 $("sapOpen").onclick=()=>{ track("sap-open"); A.openSap(); };
 $("rcptOpen").onclick=()=>{ track("rcpt-open"); A.openReceipts(); };
+if($("rcptBackup")) $("rcptBackup").onchange=e=>{ A.setSetting("rcptBackup",e.target.checked?"1":"0"); refresh(); };
 $("sapTopOpen").onclick=()=>{ track("sap-open-top"); A.openSap(); };
 $("sapToPlanner").onclick=()=>{ track("sap-to-planner"); A.sapToPlanner(); };
 $("sapAutoSms").onchange=e=>{ A.setSetting("sapAutoSms",e.target.checked?"1":"0"); refresh(); };

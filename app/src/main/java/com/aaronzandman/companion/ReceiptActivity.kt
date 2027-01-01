@@ -24,6 +24,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -93,6 +94,13 @@ class ReceiptActivity : Activity() {
         nameLine = TextView(this).apply { setTextColor(green); textSize = 15f; setPadding(0, dp(8), 0, dp(4)); typeface = android.graphics.Typeface.DEFAULT_BOLD; visibility = View.GONE }
         root.addView(nameLine)
         saveBtn = bigBtn("📤 Save to OneDrive") { save() }.also { it.visibility = View.GONE }
+
+        // If we were opened by sharing an image to Companion (e.g. a screenshot), load it straight away.
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uri ->
+                imageMime = intent.type ?: "image/jpeg"; onImage(uri)
+            }
+        }
     }
 
     private fun setType(t: String?, clicked: View) {
@@ -210,14 +218,15 @@ class ReceiptActivity : Activity() {
                 contentResolver.openInputStream(uri)?.use { ins -> out.outputStream().use { ins.copyTo(it) } }
             }
             val mime = if (gas) "image/jpeg" else imageMime
+            val backup = ReceiptBackup.save(this, name, mime, out)   // local copy first, then share
             val shareUri = FileProvider.getUriForFile(this, "$packageName.files", out)
             val send = Intent(Intent.ACTION_SEND).setType(mime)
                 .putExtra(Intent.EXTRA_STREAM, shareUri)
                 .putExtra(Intent.EXTRA_SUBJECT, name).putExtra(Intent.EXTRA_TITLE, name)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(Intent.createChooser(send, "Save receipt to… (pick OneDrive)"))
-            DiagLog.w(this, "RCPT", "shared $name")
-            status.text = "Sharing $name — pick OneDrive. Then snap the next one."
+            DiagLog.w(this, "RCPT", "shared $name${backup?.let { " + backup" } ?: ""}")
+            status.text = "Sharing $name — pick OneDrive." + (backup?.let { "  Local backup saved to $it." } ?: "")
         } catch (e: Exception) { toast("Couldn't prepare the file: ${e.message}") }
     }
 
